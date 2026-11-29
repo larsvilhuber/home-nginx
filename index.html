@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hibou · Oiseau · CV-AI</title>
+<link rel="stylesheet" href="/vendor/fontawesome-6.7.2/css/all.min.css">
+<link rel="icon" id="favicon" type="image/svg+xml" href="/icons/owl.svg">
+<!--
+  One landing page for hibou, oiseau and cv-ai (cerf keeps index.cerf.html).
+  The tab for the machine serving the page is picked by, in order:
+    1. the first label of location.hostname (hibou, hibou.local, hibou.<tailnet>.ts.net ...)
+    2. /host.txt on the serving machine (gitignored; one word: hibou|oiseau|cv-ai),
+       for access by IP (both sites use 192.168.1.0/24, plus Tailscale 100.x) or alias
+    3. #hash in the URL, else hibou.
+  Links must be absolute (https://host/...): any tab can be shown on any host.
+-->
+<style>
+    *, *::before, *::after {
+        box-sizing: border-box;
+    }
+    body {
+        max-width: 35em;
+        margin: 0 auto;
+        padding: 0 1em 2em;
+        font-family: Tahoma, Verdana, Arial, sans-serif;
+        line-height: 1.5;
+        -webkit-text-size-adjust: 100%;
+    }
+    h1 {
+        font-size: 1.75em;
+    }
+    h2 {
+        font-size: 1.25em;
+    }
+    a {
+        overflow-wrap: break-word;
+    }
+    .site-icon {
+        width: 1em;
+        height: 1em;
+        margin-right: 0.35em;
+        vertical-align: middle;
+        object-fit: contain;
+    }
+    i.site-icon {
+        font-size: 1em;
+        width: 1em;
+        height: auto;
+        margin-right: 0.35em;
+        display: inline-block;
+        text-align: center;
+    }
+    .ts-icon {
+        height: 0.9em;
+        width: 0.9em;
+        vertical-align: -0.1em;
+        margin-right: 0.2em;
+    }
+
+    /* Tabs */
+    .tabs {
+        display: flex;
+        gap: 0.25em;
+        margin-top: 1em;
+        border-bottom: 2px solid #ccc;
+    }
+    .tabs button {
+        font: inherit;
+        padding: 0.4em 0.8em;
+        border: 1px solid #ccc;
+        border-bottom: none;
+        border-radius: 0.4em 0.4em 0 0;
+        background: #f2f2f2;
+        color: #333;
+        cursor: pointer;
+        margin-bottom: -2px;
+    }
+    .tabs button[aria-selected="true"] {
+        background: #fff;
+        border-color: #888;
+        border-bottom: 2px solid #fff;
+        font-weight: bold;
+    }
+    .tabs button .here {
+        font-size: 0.75em;
+        color: #2a7a2a;
+        margin-left: 0.3em;
+    }
+    /* Without JS every panel shows, stacked. */
+    .js .panel[hidden] {
+        display: none;
+    }
+
+    @media (max-width: 40em) {
+        body {
+            font-size: 1.05em;
+        }
+        .site-icon {
+            width: 1.4em;
+            height: 1.4em;
+            margin-right: 0.5em;
+        }
+        i.site-icon {
+            font-size: 1.4em;
+            width: 1em;
+            margin-right: 0.36em;
+        }
+        ul {
+            list-style: none;
+            padding-left: 0;
+        }
+        li {
+            padding: 0.55em 0;
+            border-bottom: 1px solid #ddd;
+        }
+        li:last-child {
+            border-bottom: none;
+        }
+        a {
+            display: inline-block;
+            padding: 0.15em 0;
+        }
+        .tabs button {
+            flex: 1;
+            padding: 0.5em 0.3em;
+        }
+    }
+</style>
+</head>
+<body>
+
+<nav class="tabs" role="tablist" hidden>
+  <button role="tab" id="tab-hibou" data-host="hibou" aria-controls="hibou">Hibou</button>
+  <button role="tab" id="tab-oiseau" data-host="oiseau" aria-controls="oiseau">Oiseau</button>
+  <button role="tab" id="tab-cv-ai" data-host="cv-ai" aria-controls="cv-ai">CV-AI</button>
+</nav>
+
+<!-- ===================================================================== HIBOU -->
+<section class="panel" id="hibou" role="tabpanel" aria-labelledby="tab-hibou"
+         data-title="Hibou!" data-icon="/icons/owl.svg">
+<h1><img src="/icons/owl.svg" alt="Owl Icon" class="site-icon">Hibou!</h1>
+
+<ul>
+  <li>
+    <img src="/icons/scanner.png" alt="Scanner Icon" class="site-icon">
+    <a href="https://hibou/scanner/">Scanner files</a>
+  </li>
+  <li>
+    <img src="/icons/pdf.png" alt="PDF icon" class="site-icon">
+    <a href="https://hibou:8445/">PDF Editing</a>
+  </li>
+  <li>
+    <img src="/icons/ha.ico" alt="Home Assistant Icon" class="site-icon">
+    <a href="http://hibou:8123/">Home Assistant</a>
+    (<i class="fa-solid fa-video site-icon" title="Camera icon"></i>
+    <a href="https://hibou:1984/">Local cameras</a>)
+  </li>
+  <li>
+    <img src="/icons/pihole.png" alt="Pi-Hole Icon" class="site-icon">
+    <a href="https://hibou:3143/admin/">Pi-Hole</a> (<a href="https://adblock-tester.com/">Test it!</a>)
+  </li>
+  <li>
+    <img src="/icons/lms.ico" alt="Squeeze server Icon" class="site-icon">
+    <a href="http://hibou:9000/">Squeeze server</a>
+    <ol>
+      <li>
+        <img src="/icons/lms.ico" alt="Media tools icon" class="site-icon">
+        <a href="https://hibou/cd.html">Media tools</a> (Play, Check, Tag, Cataloguer and Review for CDs and DVDs in one app, with links to the CD Ripper and Squeeze server)
+      </li>
+      <li>
+        <img src="/icons/lms.ico" alt="CD ripper icon" class="site-icon">
+        <a href="http://hibou:8086/">CD Ripper</a> (Automatic Ripping Machine: rip a CD, tag from MusicBrainz)
+      </li>
+    </ol>
+  </li>
+  <li>
+    <i class="fa-solid fa-film site-icon" title="Jellyfin icon"></i>
+    <a href="https://hibou:8920/">Jellyfin</a> (movies, TV shows and short films; TV app: <code>http://192.168.1.11:8096</code>)
+  </li>
+  <li>
+    <img src="/icons/shelf.svg" alt="Shelf icon" class="site-icon">
+    <a href="https://hibou:18443/">Shelf</a> (book catalog: scan ISBNs, track the library)
+  </li>
+  <li>
+    <i class="fa-solid fa-database site-icon" title="storage icon"></i>
+    <a href="https://hibou/storage/">Storage index of USB drives</a>
+  </li>
+  <li>
+    <img src="/icons/wifi-router.png" alt="Router Icon" class="site-icon">
+    <a href="https://hibou:11443/">Unifi UOS Server</a>
+    · <a href="http://192.168.1.250/">Dell 2816 switch</a> (<a href="https://hibou/netmap.html">network map</a>)
+  </li>
+</ul>
+
+<h2>Autres</h2>
+<!-- Free icons:  https://www.flaticon.com/ -->
+<ul>
+  <li>
+    <img src="/icons/pfsense.png" alt="Pfsense Icon" class="site-icon">
+    <a href="https://192.168.1.1/">Firewall</a>
+  </li>
+  <li>
+    <img src="/icons/bird.png" alt="Birdnet" class="site-icon">
+    <a href="https://birdnet.cloutier-vilhuber.net/">Birdnet</a>
+  </li>
+  <li>
+    <img src="/icons/socket.png" alt="Socket Icon" class="site-icon">
+    <a href="http://admin:admin@outlet/index.asp">Outlet control</a>
+  </li>
+  <li>
+    <img src="/icons/cloudy.png" alt="Cloudy Icon" class="site-icon">
+    <a href="http://192.168.1.248/">AmbientWeather local unit</a> for WS-1550-IP (<a href="https://ambientweather.net/dashboard/755e6115dce3bc748a4a202b223d0a25">Dashboard</a>)
+  </li>
+</ul>
+
+<h2>Ailleurs</h2>
+<ul>
+  <li>
+    <img src="/icons/bird.png" alt="Bird Icon" class="site-icon">
+    <a href="https://oiseau/">Oiseau</a> (seulement avec <img src="/icons/tailscale.svg" alt="Tailscale" title="Tailscale" class="ts-icon">Tailscale activé)
+  </li>
+  <li>
+    <img src="/icons/ai-assistant.png" alt="Robot Icon" class="site-icon">
+    <a href="https://cv-ai/">CV-AI</a> (seulement avec <img src="/icons/tailscale.svg" alt="Tailscale" title="Tailscale" class="ts-icon">Tailscale activé)
+  </li>
+</ul>
+
+<h2>HTTPS</h2>
+<p>To avoid certificate warnings when using HTTPS links above, install the
+<a href="http://hibou/caddy-root-ca.crt">Hibou local CA certificate</a> ("Hibou Local CA - Root")
+in your browser or OS.</p>
+</section>
+
+<!-- ==================================================================== OISEAU -->
+<section class="panel" id="oiseau" role="tabpanel" aria-labelledby="tab-oiseau"
+         data-title="Oiseau!" data-icon="/icons/bird.png">
+<h1><img src="/icons/bird.png" alt="Bird Icon" class="site-icon">Oiseau!</h1>
+
+<h2>Services</h2>
+<ul>
+  <li>
+    <img src="/icons/scanner.png" alt="Scanner Icon" class="site-icon">
+    <a href="https://192.168.1.231">Scanner</a>
+  </li>
+  <li>
+    <img src="/icons/ha.ico" alt="Home Assistant Icon" class="site-icon">
+    <a href="http://oiseau:8123/lovelace/0">Home Assistant</a>
+  </li>
+  <li>
+    <img src="/icons/pihole.png" alt="Pi-Hole Icon" class="site-icon">
+    <a href="https://oiseau:3143/admin/">Pi-Hole</a> (<a href="https://adblock-tester.com/">Test it!</a>)
+  </li>
+  <li>
+    <img src="/icons/wifi-router.png" alt="Ubiquity OS Wifi" class="site-icon">
+    <a href="https://oiseau:11443/">Ubiquity mgmt</a>
+  </li>
+  <li>
+    <i class="fa-solid fa-video site-icon" title="Camera icon"></i>
+    <a href="https://oiseau:1984/">Local cameras</a>
+  </li>
+  <li>
+    <img src="/icons/pdf.png" alt="PDF icon" class="site-icon">
+    <a href="https://oiseau:8445/">PDF Editing</a>
+  </li>
+  <li>
+    <i class="fa-brands fa-docker site-icon"></i>
+    <a href="https://oiseau:9443/">Docker mgmnt</a>
+  </li>
+  <li>
+    <i class="fa fa-sitemap fa-rotate-270 site-icon"></i>
+    <a href="http://oiseau:20211/">NetAlertx</a>
+  </li>
+</ul>
+
+<h2>Other</h2>
+<ul>
+  <li>
+    <img src="/icons/pfsense.png" alt="Pfsense Icon" class="site-icon">
+    <a href="https://192.168.1.1/">Firewall</a>
+  </li>
+  <li>
+    <img src="/icons/smart-home.png" alt="Bell Giga Icon" class="site-icon">
+    <a href="https://192.168.4.1/">Bell Modem</a>
+  </li>
+  <li>
+    <img src="/icons/cloudy.png" alt="Cloudy Icon" class="site-icon">
+    <a href="https://ambientweather.net/dashboard/89d2213583fd89fa23bf594e6a64061c">AmbientWeather Dashboard</a>
+  </li>
+</ul>
+
+<h2>AI</h2>
+<ul>
+  <li>
+    <img src="/icons/ai-assistant.png" alt="AI Icon" class="site-icon">
+    <a href="http://cv-ai:3000/">AI!</a>
+    (<a href="http://cv-ai-wl:3000/">via Wifi</a>)
+  </li>
+  <li>
+    <img src="/icons/users-speaking.png" alt="Transcription Icon" class="site-icon">
+    <a href="http://cv-ai/audio/">Transcription</a>
+    (<a href="http://cv-ai-wl/audio/">via Wifi</a>)
+  </li>
+</ul>
+
+<h2>Ailleurs</h2>
+<ul>
+  <li>
+    <img src="/icons/deer.png" alt="Serveur chalet" class="site-icon">
+    <a href="https://cerf/">Cerf (chalet)</a> (avec <img src="/icons/tailscale.svg" alt="Tailscale" title="Tailscale" class="ts-icon">Tailscale actif seulement)
+  </li>
+</ul>
+
+<h2>HTTPS</h2>
+<p>To avoid certificate warnings when using HTTPS links above, install the
+<a href="http://oiseau/caddy-root-ca.crt">local CA certificate</a> in your browser or OS.</p>
+</section>
+
+<!-- ===================================================================== CV-AI -->
+<section class="panel" id="cv-ai" role="tabpanel" aria-labelledby="tab-cv-ai"
+         data-title="CV-AI!" data-icon="/icons/ai-assistant.png">
+<h1><img src="/icons/ai-assistant.png" alt="AI Icon" class="site-icon">CV-AI!</h1>
+
+<ul>
+  <li>
+    <img src="/icons/ai-assistant.png" alt="AI Icon" class="site-icon">
+    <a href="http://cv-ai:3000/">AI!</a>
+  </li>
+  <li>
+    <img src="/icons/users-speaking.png" alt="Transcription Icon" class="site-icon">
+    <a href="http://cv-ai/audio/">Transcription</a>
+  </li>
+  <li>
+    <img src="/icons/metrics.png" alt="metrics" class="site-icon">
+    <a href="http://cv-ai/system/">System (GPU)</a>
+  </li>
+</ul>
+
+<h2>Autres</h2>
+<ul>
+  <li>
+    <img src="/icons/bird.png" alt="Bird Icon" class="site-icon">
+    <a href="http://oiseau/">Oiseau (serveur principal)</a>
+  </li>
+</ul>
+</section>
+
+<p><em>Thank you for using nginx.</em></p>
+
+<script>
+(function () {
+  var HOSTS = ["hibou", "oiseau", "cv-ai"];
+  var DEFAULT = "hibou";
+  document.documentElement.className += " js";
+
+  var nav = document.querySelector(".tabs");
+  var buttons = nav.querySelectorAll("button");
+  var here = null;   // the machine serving this page, once known
+
+  function known(name) {
+    name = (name || "").trim().toLowerCase();
+    return HOSTS.indexOf(name) >= 0 ? name : null;
+  }
+
+  function show(name, updateHash) {
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i], on = b.dataset.host === name;
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      document.getElementById(b.dataset.host).hidden = !on;
+    }
+    // Title and favicon follow the machine serving the page, not the tab being viewed.
+    var p = document.getElementById(here || name);
+    document.title = p.dataset.title;
+    document.getElementById("favicon").href = p.dataset.icon;
+    if (updateHash) history.replaceState(null, "", "#" + name);
+  }
+
+  function markHere(name) {
+    here = name;
+    var b = document.getElementById("tab-" + name);
+    if (b && !b.querySelector(".here")) {
+      var s = document.createElement("span");
+      s.className = "here";
+      s.textContent = "●";
+      s.title = "Cette machine";
+      b.appendChild(s);
+    }
+  }
+
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener("click", function () { show(this.dataset.host, true); });
+  }
+  nav.hidden = false;
+
+  var fromHash = known(location.hash.slice(1));
+  var fromName = known(location.hostname.split(".")[0]);
+
+  if (fromName) {
+    markHere(fromName);
+    show(fromHash || fromName, false);
+  } else {
+    // Reached by IP or an alias: show something now, then ask the server who it is.
+    show(fromHash || DEFAULT, false);
+    fetch("/host.txt", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.text() : ""; })
+      .then(function (t) {
+        var h = known(t);
+        if (!h) return;
+        markHere(h);
+        show(fromHash || h, false);
+      })
+      .catch(function () {});
+  }
+})();
+</script>
+</body>
+</html>
