@@ -1,0 +1,51 @@
+{
+  "_comment": "Hand-maintained inventory for oiseau's network map: what the automatic sources cannot know. 'ports' = what is physically on a port of the backbone Dell 2816 (g1..g16); 'devices' = model and notes for a device, keyed by MAC (lower case); 'uplink' = MAC of the switch it is plugged into (and 'port' on that switch), where no automatic source says so. Names are NOT set here: they come only from DHCP (OPNsense) via DNS.",
+  "ports": {},
+  "devices": {
+    "5c:26:0a:c2:dc:02": {
+      "model": "Dell PowerConnect 2816",
+      "detail": "16-port gigabit, web-managed, 192.168.1.235 (DHCP). Its g6 is the uplink toward OPNsense. VLAN 10 tagged on g2 and g6."
+    },
+    "a4:ba:db:8b:2b:2b": {
+      "model": "Dell PowerConnect 2808",
+      "detail": "8-port gigabit, web-managed, 192.168.1.236 (DHCP). Its g1 is the uplink to the 2816's g9. VLAN 1 only: no VLAN 10 on the 2808 or on the 2816's g9.",
+      "uplink": "5c:26:0a:c2:dc:02",
+      "port": 9
+    },
+    "a4:ba:db:8b:2b:2c": {
+      "model": "Dell PowerConnect 2808",
+      "detail": "Bridge MAC the 2816 sees on g9 (management MAC is a4:ba:db:8b:2b:2b)."
+    },
+    "c0:61:9a:40:26:77": {
+      "model": "Hilo hub (Stello)",
+      "detail": "Wired, on the 2808's g3. Cloud only (Hilo app, HA's hilo integration). Zigbee to the thermostats."
+    },
+    "68:5e:1c:87:d6:46": {
+      "model": "Lutron Caséta Smart Bridge 2",
+      "detail": "Non-Pro bridge: LEAP on 8081/8083, no telnet. Paired with HomeKit. Used by HA (lutron_caseta, homekit_controller)."
+    },
+    "58:9c:fc:10:fb:d3": {
+      "model": "OPNsense firewall"
+    },
+    "84:78:48:68:6d:79": {
+      "model": "UniFi USW-Flex-2.5G-5",
+      "detail": "5-port 2.5G switch (model code USWED35). \"USW Flex bureau Lars\" in UniFi (bureau de Lars)."
+    },
+    "84:78:48:68:65:11": {
+      "model": "UniFi USW-Flex-2.5G-5",
+      "detail": "5-port 2.5G switch (model code USWED35). \"USW Flex 2.5G 5 niveau 2\" in UniFi (living room)."
+    },
+    "84:78:48:68:71:6e": {
+      "model": "UniFi USW-Flex-2.5G-5",
+      "detail": "5-port 2.5G switch (model code USWED35). \"USW Flex cuisine niveau 3\" in UniFi (kitchen)."
+    },
+    "fc:ec:da:89:0b:7c": {
+      "model": "UniFi UAP-AC-Lite",
+      "detail": "Wi-Fi 5, 2x2: 867 Mb/s at 5 GHz, 300 Mb/s at 2.4 GHz. \"UAP-AC-Lite en bas\" in UniFi (living room)."
+    },
+    "fc:ec:da:89:0b:00": {
+      "model": "UniFi UAP-AC-Lite",
+      "detail": "Wi-Fi 5, 2x2: 867 Mb/s at 5 GHz, 300 Mb/s at 2.4 GHz. \"UAP-AC-Lite en haut\" in UniFi (bureau de Lars). On the 2816's g2."
+    }
+  }
+}
