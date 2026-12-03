@@ -1,0 +1,671 @@
+#!/usr/bin/python3 -I
+"""usb-inventory: keep browsable file listings (not the files) of enrolled drives.
+
+Runs on several servers (hibou, oiseau, ...). Each server writes ONLY its own subtree
+    /home/usb-storage/hosts/<this-server>/<drive>/state.json, snapshots/<id>/files.tsv
+    /home/usb-storage/hosts/<this-server>/drives.json, drives.conf (published copy)
+and never writes another server's subtree. Copying the other servers' subtrees here is done
+by a separate, unprivileged sync (not by this tool, which runs as root). The web pages
+(https://<server>/storage/<drive>/) combine all subtrees in the browser, so every
+server shows the same, unified view, with "last seen on <server>" for each scan.
+
+A drive is enrolled if its filesystem UUID is in /etc/usb-inventory/drives.conf on this
+server OR in the published drives.conf of any other server present here (so a drive enrolled
+on hibou is also recorded when plugged into oiseau, once hibou's subtree has been copied over).
+
+  usb-inventory enroll /dev/sdX1 [name]   add a drive (name defaults to <vendor>-<size>-<uuid8>)
+  usb-inventory scan <name|fs-uuid>       scan one enrolled drive (used by udev with the UUID)
+  usb-inventory scan-all                  scan every enrolled drive that is attached (weekly timer)
+  usb-inventory list                      show enrolled drives (name, UUID, enrolled on, attached?)
+                                          and any attached USB filesystems that are not enrolled
+  usb-inventory reindex                   rebuild the web pages (and copy ui.js/ui.css); run it
+                                          after other servers' subtrees have been copied in
+  usb-inventory readme <name|fs-uuid>     (re)write README-storage-inventory.txt on the drive
+                                          (done automatically by enroll)
+
+A new snapshot is kept only when the listing differs from the latest one known on any
+server; otherwise only this server's "last checked" time and scan log are updated.
+Drives are mounted read-only (ext* with noload, so not even the journal is replayed)
+unless they are already mounted.
+"""
+import datetime as dt
+import fcntl
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+ROOT = "/home/usb-storage"
+HOSTS_DIR = os.path.join(ROOT, "hosts")
+ETC = "/etc/usb-inventory"
+CONF = os.path.join(ETC, "drives.conf")
+HOST_FILE = os.path.join(ETC, "host")
+LEGACY_HOST = "hibou"          # the only server that ran the single-server version
+MNT_BASE = "/run/usb-inventory"
+LOCK = "/run/lock/usb-inventory.lock"
+SKIP_TOP = {"lost+found", "$RECYCLE.BIN", "System Volume Information", ".Spotlight-V100",
+            ".fseventsd", ".Trashes", ".TemporaryItems", ".DocumentRevisions-V100"}
+ASSETS = "/usr/local/share/usb-inventory"
+README_NAME = "README-storage-inventory.txt"
+OLD_README_NAME = "README-hibou-storage.txt"
+MAX_SCANS = 300                # scan-log entries kept per drive per server
+
+
+def this_host():
+    try:
+        h = open(HOST_FILE).read().split()[0]
+    except (OSError, IndexError):
+        h = socket.gethostname()
+    return h.split(".")[0].lower()
+
+
+HOST = this_host()
+MY = os.path.join(HOSTS_DIR, HOST)
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def run(cmd):
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+
+
+def disp(s):
+    """Printable form of a filename (bad UTF-8 replaced, tabs/newlines escaped)."""
+    s = s.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+
+def human(n):
+    if n is None:
+        return ""
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1000 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1000
+
+
+def write(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def load_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+# ---------------------------------------------------------------- servers / config
+
+def hosts():
+    """Servers with a subtree here (this one first)."""
+    hs = sorted(n for n in (os.listdir(HOSTS_DIR) if os.path.isdir(HOSTS_DIR) else [])
+                if not n.startswith(".") and os.path.isdir(os.path.join(HOSTS_DIR, n)))
+    return [HOST] + [h for h in hs if h != HOST]
+
+
+def parse_conf(path):
+    conf = {}
+    try:
+        for line in open(path):
+            line = line.split("#", 1)[0].strip()
+            if line:
+                uuid, name = line.split()[:2]
+                conf[uuid.lower()] = name
+    except OSError:
+        pass
+    return conf
+
+
+def read_conf():
+    """All enrolled drives: {uuid: (name, server it was enrolled on)}. This server's conf wins."""
+    out = {}
+    for h in hosts():
+        path = CONF if h == HOST else os.path.join(HOSTS_DIR, h, "drives.conf")
+        for uuid, name in parse_conf(path).items():
+            out.setdefault(uuid, (name, h))
+    return out
+
+
+def resolve(arg):
+    """Accept an enrolled drive's name or its filesystem UUID; return the UUID."""
+    for uuid, (name, _) in read_conf().items():
+        if arg == name:
+            return uuid
+    return arg
+
+
+def unenrolled_usb():
+    """Attached USB filesystems not enrolled anywhere: (path, uuid, fstype, size, label, model)."""
+    conf, out = read_conf(), []
+    tree = json.loads(run(["lsblk", "-J", "-o", "NAME,PATH,UUID,FSTYPE,SIZE,LABEL,MODEL,TRAN"]))["blockdevices"]
+
+    def visit(devs, tran, model):
+        for d in devs:
+            t, m = d.get("tran") or tran, d.get("model") or model
+            if t == "usb" and d.get("uuid") and d.get("fstype") and d["uuid"].lower() not in conf:
+                out.append((d["path"], d["uuid"], d["fstype"], d["size"], d.get("label") or "", (m or "").strip()))
+            visit(d.get("children", []), t, m)
+    visit(tree, None, None)
+    return out
+
+
+def udev_props(dev):
+    out = run(["udevadm", "info", "-q", "property", "-n", dev])
+    return dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+
+
+def device_for_uuid(uuid):
+    d = "/dev/disk/by-uuid"
+    for n in (os.listdir(d) if os.path.isdir(d) else []):
+        if n.lower() == uuid.lower():
+            return os.path.realpath(os.path.join(d, n))
+    return None
+
+
+def drive_info(dev):
+    p = udev_props(dev)
+    pk = run(["lsblk", "-ndo", "PKNAME", dev]).strip()
+    disk = "/dev/" + pk if pk else dev
+    size = int(run(["lsblk", "-ndbo", "SIZE", disk]).strip())
+    return {
+        "uuid": p.get("ID_FS_UUID", ""),
+        "device": dev,
+        "model": p.get("ID_MODEL", "").replace("_", " ").strip(),
+        "serial": p.get("ID_SERIAL_SHORT", ""),
+        "bus": p.get("ID_BUS", ""),
+        "fstype": p.get("ID_FS_TYPE", ""),
+        "label": p.get("ID_FS_LABEL", ""),
+        "disk_size": size,
+    }
+
+
+def suggest_name(info):
+    model = info["model"].lower()
+    vendors = [("wdc", "wd"), ("wd", "wd"), ("western", "wd"), ("hitachi", "hitachi"), ("hgst", "hgst"),
+               ("st", "seagate"), ("seagate", "seagate"), ("toshiba", "toshiba"), ("samsung", "samsung")]
+    vendor = next((v for k, v in vendors if model.startswith(k)), re.sub(r"[^a-z0-9]", "", model)[:10] or "disk")
+    tb = info["disk_size"] / 1e12
+    size = f"{round(tb)}tb" if tb >= 0.95 else f"{round(info['disk_size'] / 1e9)}gb"
+    short = re.sub(r"[^0-9a-f]", "", info["uuid"].lower())[:8]
+    return f"{vendor}-{size}-{short}"
+
+
+class Mounted:
+    """Use the existing mount point, or mount read-only temporarily."""
+
+    def __init__(self, dev, fstype):
+        self.dev, self.fstype, self.ours = dev, fstype, False
+
+    def __enter__(self):
+        out = subprocess.run(["findmnt", "-J", "-o", "TARGET", "--source", self.dev],
+                             capture_output=True, text=True).stdout
+        if out.strip():
+            self.mp = json.loads(out)["filesystems"][0]["target"]
+            return self.mp
+        os.makedirs(MNT_BASE, exist_ok=True)
+        self.mp = tempfile.mkdtemp(dir=MNT_BASE)
+        opts = {"ext3": "ro,noload", "ext4": "ro,noload", "xfs": "ro,norecovery"}.get(self.fstype, "ro")
+        run(["mount", "-o", opts, self.dev, self.mp])
+        self.ours = True
+        return self.mp
+
+    def __exit__(self, *exc):
+        if self.ours:
+            if subprocess.run(["umount", self.mp]).returncode:
+                subprocess.run(["umount", "-l", self.mp])
+            try:
+                os.rmdir(self.mp)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------- scanning
+
+def walk(top):
+    entries, errors, stack = [], [], [""]
+    while stack:
+        rel = stack.pop()
+        try:
+            items = list(os.scandir(os.path.join(top, rel) if rel else top))
+        except OSError as e:
+            errors.append(f"{disp(rel)}: {e.strerror}")
+            continue
+        for de in items:
+            if not rel and de.name in SKIP_TOP:
+                continue
+            r = f"{rel}/{de.name}" if rel else de.name
+            try:
+                st = de.stat(follow_symlinks=False)
+                target = ""
+                if de.is_symlink():
+                    typ, target = "l", os.readlink(de.path)
+                elif de.is_dir(follow_symlinks=False):
+                    typ = "d"
+                    stack.append(r)
+                elif de.is_file(follow_symlinks=False):
+                    typ = "f"
+                else:
+                    typ = "o"
+            except OSError as e:
+                errors.append(f"{disp(r)}: {e.strerror}")
+                continue
+            mtime = dt.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
+            entries.append((r, typ, st.st_size if typ == "f" else 0, mtime, target))
+    entries.sort(key=lambda e: e[0].split("/"))
+    return entries, errors
+
+
+def listing_tsv(entries):
+    lines = ["#type\tsize\tmtime\tpath\ttarget"]
+    for path, typ, size, mtime, target in entries:
+        lines.append(f"{typ}\t{size}\t{mtime}\t{disp(path)}\t{disp(target)}")
+    return "\n".join(lines) + "\n"
+
+
+def read_tsv(path):
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#"):
+                    continue
+                typ, size, mtime, p = line.rstrip("\n").split("\t")[:4]
+                out[p] = (typ, size, mtime)
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def tsv_path(host, name, snap_id):
+    return os.path.join(HOSTS_DIR, host, name, "snapshots", snap_id, "files.tsv")
+
+
+def latest_snapshot(name):
+    """Newest snapshot of a drive on any server whose list is present here: (host, record)."""
+    best = None
+    for h in hosts():
+        s = load_json(os.path.join(HOSTS_DIR, h, name, "state.json"), {})
+        for rec in s.get("snapshots", []):
+            if os.path.exists(tsv_path(h, name, rec["id"])) and (best is None or rec["id"] > best[1]["id"]):
+                best = (h, rec)
+    return best
+
+
+# ---------------------------------------------------------------- web pages
+# Pages are thin shells; /usr/local/share/usb-inventory/ui.js renders them (EN/FR) by reading
+# hosts.json, then hosts/<server>/drives.json and hosts/<server>/<drive>/state.json of every
+# server, and merging them in the browser.
+
+def install_assets():
+    dst = os.path.join(ROOT, "_assets")
+    os.makedirs(dst, exist_ok=True)
+    ver = []
+    for n in ("ui.js", "ui.css"):
+        src = os.path.join(ASSETS, n)
+        shutil.copyfile(src, os.path.join(dst, n))
+        ver.append(str(int(os.path.getmtime(src))))
+    return "-".join(ver)
+
+
+def shell(title, view, root, ver, noscript, drive=""):
+    return (f"<!doctype html><html lang=en><head><meta charset=utf-8>"
+            f"<meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>{html.escape(title)}</title><link rel=stylesheet href='{root}_assets/ui.css?v={ver}'></head>"
+            f"<body data-view={view} data-root='{root}' data-drive='{html.escape(drive)}' data-host='{HOST}'>"
+            f"<nav style='font-size:.85em;margin:.4em 0'><a href='/'>← {HOST.capitalize()}</a></nav><main id=app>"
+            f"<noscript><p>{noscript}</p></noscript></main>"
+            f"<script src='{root}_assets/ui.js?v={ver}'></script></body></html>\n")
+
+
+def migrate_legacy():
+    """Move single-server data (<drive>/state.json + snapshots/) into hosts/<LEGACY_HOST>/<drive>/.
+
+    Runs identically on every server, so the copy synced from hibou before the upgrade ends up
+    where hibou's own upgraded copy will be, and later syncs simply overwrite it."""
+    for n in sorted(os.listdir(ROOT)):
+        ddir = os.path.join(ROOT, n)
+        sp = os.path.join(ddir, "state.json")
+        if n.startswith(("_", ".")) or n == "hosts" or not os.path.isfile(sp):
+            continue
+        dst = os.path.join(HOSTS_DIR, LEGACY_HOST, n)
+        if os.path.exists(os.path.join(dst, "state.json")):
+            log(f"{n}: legacy state.json left in place; {dst} already exists")
+            continue
+        state = load_json(sp, {})
+        prev = None
+        scans = []
+        for rec in state.get("snapshots", []):
+            if prev:
+                rec["prev"] = prev
+            prev = rec["id"]
+            scans.append({"time": re.sub(r"^(\d{4}-\d\d-\d\d)_(\d\d)(\d\d)\d\d$", r"\1 \2:\3", rec["id"]),
+                          "result": "new", "snapshot": rec["id"], "snapshot_host": LEGACY_HOST,
+                          "files": rec.get("files")})
+        if state.get("last_checked") and (not scans or state["last_checked"] > scans[-1]["time"]):
+            scans.append({"time": state["last_checked"], "result": "unchanged", "snapshot": prev,
+                          "snapshot_host": LEGACY_HOST})
+        state["host"] = LEGACY_HOST
+        state["scans"] = scans
+        os.makedirs(dst, exist_ok=True)
+        if os.path.isdir(os.path.join(ddir, "snapshots")):
+            os.rename(os.path.join(ddir, "snapshots"), os.path.join(dst, "snapshots"))
+        write(os.path.join(dst, "state.json"), json.dumps(state, indent=1))
+        os.remove(sp)
+        log(f"{n}: moved legacy listings to {dst}")
+    old = os.path.join(ROOT, "drives.json")
+    if os.path.exists(old):
+        os.remove(old)
+    leg = os.path.join(HOSTS_DIR, LEGACY_HOST)
+    if LEGACY_HOST != HOST and os.path.isdir(leg) and not os.path.exists(os.path.join(leg, "drives.json")):
+        # stand-ins until the first sync from that server replaces its whole subtree
+        write_summary(LEGACY_HOST)
+        lines = ["# stand-in made from synced listings; replaced by the first sync from " + LEGACY_HOST]
+        for n in sorted(os.listdir(leg)):
+            st = load_json(os.path.join(leg, n, "state.json"))
+            if st and st.get("uuid"):
+                lines.append(f"{st['uuid']} {n}")
+        write(os.path.join(leg, "drives.conf"), "\n".join(lines) + "\n")
+
+
+def write_summary(host=HOST):
+    """hosts/<host>/drives.json: one line per drive that server has recorded."""
+    hd = os.path.join(HOSTS_DIR, host)
+    drives = []
+    for n in sorted(os.listdir(hd)):
+        s = load_json(os.path.join(hd, n, "state.json"))
+        if not s:
+            continue
+        info, last = s.get("info", {}), (s["snapshots"][-1] if s.get("snapshots") else {})
+        drives.append({"name": n, "model": info.get("model", ""), "disk_size": info.get("disk_size"),
+                       "fs_used": info.get("fs_used"), "files": last.get("files"), "snapshot": last.get("id"),
+                       "last_checked": s.get("last_checked", "")})
+    write(os.path.join(hd, "drives.json"), json.dumps(drives, indent=1))
+
+
+def refresh_pages():
+    ver = install_assets()
+    migrate_legacy()
+    os.makedirs(MY, exist_ok=True)
+    if os.path.exists(CONF):                  # publish this server's enrollments
+        shutil.copyfile(CONF, os.path.join(MY, "drives.conf"))
+    write_summary()
+    hs = hosts()
+    write(os.path.join(ROOT, "hosts.json"), json.dumps({"this": HOST, "hosts": hs}, indent=1))
+    names = set()
+    for h in hs:
+        hd = os.path.join(HOSTS_DIR, h)
+        names |= {n for n in os.listdir(hd) if os.path.isfile(os.path.join(hd, n, "state.json"))}
+    for n in sorted(names):
+        os.makedirs(os.path.join(ROOT, n), exist_ok=True)
+        write(os.path.join(ROOT, n, "index.html"),
+              shell(f"{n} – contents list", "drive", "../", ver,
+                    "This is only a list of the files on the drive (the files are not stored here). "
+                    "JavaScript is needed to browse it.", n))
+    write(os.path.join(ROOT, "index.html"),
+          shell("Storage drives", "home", "", ver, "Lists of drive contents (file names only). JavaScript is needed."))
+
+
+# ---------------------------------------------------------------- commands
+
+def scan(uuid):
+    uuid = resolve(uuid)
+    enrolled = read_conf().get(uuid.lower())
+    if not enrolled:
+        log(f"{uuid}: not enrolled (here or on any synced server), skipping")
+        return 0
+    name = enrolled[0]
+    dev = device_for_uuid(uuid)
+    if not dev:
+        log(f"{name}: not attached, skipping")
+        return 0
+    info = drive_info(dev)
+    log(f"{name}: scanning {dev} on {HOST} ({info['model']}, {info['fstype']})")
+    with Mounted(dev, info["fstype"]) as mp:
+        st = os.statvfs(mp)
+        info["fs_size"] = st.f_blocks * st.f_frsize
+        info["fs_used"] = (st.f_blocks - st.f_bfree) * st.f_frsize
+        entries, errors = walk(mp)
+    now = dt.datetime.now()
+    ddir = os.path.join(MY, name)
+    os.makedirs(os.path.join(ddir, "snapshots"), exist_ok=True)
+    sp = os.path.join(ddir, "state.json")
+    state = load_json(sp) or {"name": name, "uuid": uuid, "host": HOST, "snapshots": [], "scans": []}
+    state["info"] = info
+    state["last_checked"] = now.strftime("%Y-%m-%d %H:%M")
+    tsv = listing_tsv(entries)
+    digest = hashlib.sha256(tsv.encode()).hexdigest()
+    prev = latest_snapshot(name)              # newest list on ANY server
+    files = sum(1 for e in entries if e[1] == "f")
+    if prev and prev[1]["sha256"] == digest:
+        log(f"{name}: unchanged since {prev[1]['id']} (recorded on {prev[0]}, {len(entries)} entries)")
+        scan_rec = {"time": state["last_checked"], "result": "unchanged", "snapshot": prev[1]["id"],
+                    "snapshot_host": prev[0], "files": files}
+    else:
+        # ids are unique across servers and ordered after the list they were compared with,
+        # even if two servers scan within a second or their clocks disagree
+        stamp = now
+        if prev:
+            stamp = max(stamp, dt.datetime.strptime(prev[1]["id"], "%Y-%m-%d_%H%M%S") + dt.timedelta(seconds=1))
+        snap_id = stamp.strftime("%Y-%m-%d_%H%M%S")
+        tmp = os.path.join(ddir, "snapshots", "." + snap_id)
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        write(os.path.join(tmp, "files.tsv"), tsv)
+        if errors:
+            write(os.path.join(tmp, "errors.txt"), "\n".join(errors) + "\n")
+        dirs = sum(1 for e in entries if e[1] == "d")
+        size = sum(e[2] for e in entries)
+        rec = {"id": snap_id, "files": files, "dirs": dirs, "bytes": size, "sha256": digest, "errors": len(errors)}
+        if prev:
+            old = read_tsv(tsv_path(prev[0], name, prev[1]["id"]))
+            new = read_tsv(os.path.join(tmp, "files.tsv"))
+            rec["prev"], rec["prev_host"] = prev[1]["id"], prev[0]
+            rec["added"] = sum(1 for p in new if p not in old)
+            rec["removed"] = sum(1 for p in old if p not in new)
+            rec["modified"] = sum(1 for p in new if p in old and new[p] != old[p] and new[p][0] == "f")
+        os.rename(tmp, os.path.join(ddir, "snapshots", snap_id))
+        state["snapshots"].append(rec)
+        scan_rec = {"time": state["last_checked"], "result": "new", "snapshot": snap_id,
+                    "snapshot_host": HOST, "files": files}
+        log(f"{name}: new snapshot {snap_id}: {files} files, {dirs} folders, {human(size)}, {len(errors)} errors")
+    state["scans"] = (state.get("scans", []) + [scan_rec])[-MAX_SCANS:]
+    write(sp, json.dumps(state, indent=1))
+    refresh_pages()
+    return 0
+
+
+README = """README-storage-inventory.txt
+============================
+
+This drive is enrolled in the home storage inventory.
+
+  Name:             {name}
+  Contents list:    {urls}
+  Drive:            {model}, serial {serial}, {size}
+  Filesystem UUID:  {uuid}
+  Enrolled:         {date} on {host}
+
+WHAT IS CAPTURED
+  A list of every file and folder on this drive: its path, size and
+  modification date (and the target of symbolic links). The files
+  themselves are NOT copied anywhere; the web page is only a list.
+  To get a file, use this drive.
+
+WHEN
+  Each time the drive is plugged into one of the servers ({servers}),
+  and weekly while it is attached. A new list is kept only when the
+  contents changed; earlier lists remain viewable, with what was added,
+  removed or changed, and which server saw the drive last.
+
+WHERE IT IS HOSTED
+  Web page:   any of the addresses above (home networks only)
+  On disk:    /home/usb-storage/hosts/<server>/{name}/
+  Made by:    /usr/local/sbin/usb-inventory
+              (instructions: https://{host}/storage/#admin)
+
+------------------------------------------------------------------------
+FRANÇAIS
+
+Ce disque est inscrit à l'inventaire des disques de la maison.
+
+  Nom :                        {name}
+  Liste du contenu :           {urls}
+  Disque :                     {model}, n° de série {serial}, {size}
+  UUID du système de fichiers : {uuid}
+  Inscrit le :                 {date} sur {host}
+
+CE QUI EST RELEVÉ
+  La liste de tous les fichiers et dossiers de ce disque : chemin,
+  taille et date de modification (et la cible des liens symboliques).
+  Les fichiers eux-mêmes ne sont copiés NULLE PART ; la page web n'est
+  qu'une liste. Pour obtenir un fichier, utilisez ce disque.
+
+QUAND
+  Chaque fois que le disque est branché sur l'un des serveurs
+  ({servers}), et chaque semaine tant qu'il est branché. Une nouvelle
+  liste n'est conservée que si le contenu a changé ; les listes
+  précédentes restent consultables, avec ce qui a été ajouté, supprimé
+  ou modifié, et le dernier serveur qui a vu le disque.
+
+OÙ C'EST HÉBERGÉ
+  Page web :    l'une des adresses ci-dessus (réseaux domestiques seulement)
+  Sur disque :  /home/usb-storage/hosts/<serveur>/{name}/
+  Produit par : /usr/local/sbin/usb-inventory
+                (instructions : https://{host}/storage/#admin)
+"""
+
+
+def write_readme(uuid):
+    uuid = resolve(uuid)
+    enrolled = read_conf().get(uuid.lower())
+    if not enrolled:
+        sys.exit(f"{uuid}: not enrolled")
+    name, enrolled_on = enrolled
+    dev = device_for_uuid(uuid)
+    if not dev:
+        sys.exit(f"{name}: not attached")
+    info = drive_info(dev)
+    date = dt.date.today().isoformat()
+    conf_path = CONF if enrolled_on == HOST else os.path.join(HOSTS_DIR, enrolled_on, "drives.conf")
+    for line in open(conf_path):
+        m = re.search(r"enrolled (\d{4}-\d\d-\d\d)", line)
+        if line.split()[:1] and line.split()[0].lower() == uuid.lower() and m:
+            date = m.group(1)
+    servers = sorted(set(hosts()) | {LEGACY_HOST})
+    urls = "\n                    ".join(f"https://{h}/storage/{name}/" for h in [enrolled_on] +
+                                       [h for h in servers if h != enrolled_on])
+    text = README.format(name=name, urls=urls, model=info["model"], serial=info["serial"],
+                         size=human(info["disk_size"]), uuid=uuid, date=date, host=enrolled_on,
+                         servers=", ".join(servers))
+    out = json.loads(subprocess.run(["findmnt", "-J", "-o", "TARGET,OPTIONS", "--source", dev],
+                                    capture_output=True, text=True).stdout or '{"filesystems": []}')["filesystems"]
+    tmp = None
+    if out:
+        mp = out[0]["target"]
+        if "rw" not in out[0]["options"].split(","):
+            sys.exit(f"{name}: mounted read-only at {mp}; cannot write README")
+    else:
+        os.makedirs(MNT_BASE, exist_ok=True)
+        mp = tmp = tempfile.mkdtemp(dir=MNT_BASE)
+        run(["mount", "-o", "rw", dev, mp])
+    try:
+        path = os.path.join(mp, README_NAME)
+        with open(path, "w", encoding="utf-8", newline="\r\n") as f:   # CRLF so Windows Notepad is happy too
+            f.write(text)
+        os.chmod(path, 0o644)
+        if os.path.exists(os.path.join(mp, OLD_README_NAME)):
+            os.remove(os.path.join(mp, OLD_README_NAME))
+        log(f"{name}: wrote {path}")
+    finally:
+        if tmp:
+            run(["umount", tmp])
+            os.rmdir(tmp)
+
+
+def enroll(dev, name=None):
+    dev = os.path.realpath(dev)
+    info = drive_info(dev)
+    if not info["uuid"]:
+        sys.exit(f"{dev} has no filesystem UUID")
+    conf = read_conf()
+    if info["uuid"].lower() in conf:
+        name, on = conf[info["uuid"].lower()]
+        print(f"already enrolled (on {on}): {name}  https://{HOST}/storage/{name}/")
+        return 0
+    name = name or suggest_name(info)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or name == "hosts":
+        sys.exit(f"bad name {name!r}: use lowercase letters, digits and dashes")
+    if name in {n for n, _ in conf.values()}:
+        sys.exit(f"name {name} already used")
+    os.makedirs(ETC, exist_ok=True)
+    with open(CONF, "a") as f:
+        f.write(f"{info['uuid']} {name}  # {info['model']} serial {info['serial']}, enrolled {dt.date.today()}\n")
+    print(f"enrolled: {name}  https://{HOST}/storage/{name}/")
+    try:
+        write_readme(info["uuid"])
+    except (SystemExit, Exception) as e:
+        log(f"{name}: could not write {README_NAME} on the drive: {e}")
+    refresh_pages()
+    return 0
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if a[0] == "list":
+        print(f"This server: {HOST}\n")
+        print(f"{'ENROLLED NAME':28} {'FS UUID':40} {'ENROLLED ON':12} STATUS")
+        for uuid, (name, on) in sorted(read_conf().items(), key=lambda x: x[1][0]):
+            dev = device_for_uuid(uuid)
+            print(f"{name:28} {uuid:40} {on:12} {'attached ' + dev if dev else 'not attached'}")
+        other = unenrolled_usb()
+        if other:
+            print("\nAttached USB filesystems NOT enrolled (enroll with: sudo usb-inventory enroll <device>):")
+            for path, uuid, fstype, size, label, model in other:
+                print(f"  {path:12} {uuid:40} {fstype:6} {size:>6}  {model}{'  label=' + label if label else ''}")
+        return 0
+    if os.geteuid() != 0:
+        sys.exit("must run as root")
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    lock = open(LOCK, "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    os.makedirs(MY, exist_ok=True)
+    if a[0] == "enroll" and len(a) in (2, 3):
+        return enroll(*a[1:])
+    if a[0] == "scan" and len(a) == 2:
+        return scan(a[1])
+    if a[0] == "scan-all":
+        rc = 0
+        for uuid in read_conf():
+            try:
+                scan(uuid)
+            except Exception as e:
+                log(f"{uuid}: scan failed: {e}")
+                rc = 1
+        return rc
+    if a[0] == "readme" and len(a) == 2:
+        write_readme(a[1])
+        return 0
+    if a[0] == "reindex":
+        refresh_pages()
+        return 0
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

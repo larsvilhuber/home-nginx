@@ -35,6 +35,12 @@
 
 ```
 
+## USB drive listings
+
+`https://<server>/storage/`: file lists of offline USB drives, unified across hibou and oiseau.
+Code, install and sync instructions: [`usb-inventory/README.md`](usb-inventory/README.md).
+Data lives in `/home/usb-storage` (not in git).
+
 ## Caddy HTTPS proxy
 
 Caddy runs alongside nginx to provide HTTPS. nginx serves on port 80; Caddy terminates

@@ -1,0 +1,9 @@
+[Unit]
+Description=File listing of USB drive %i (if enrolled)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/usb-inventory scan %i
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h
