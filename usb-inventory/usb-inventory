@@ -23,13 +23,13 @@ Run the other commands as that user:  sudo -u homesync usb-inventory <command>
 
   usb-inventory enroll /dev/sdX1 [name]   add a drive (name defaults to <vendor>-<size>-<uuid8>);
                                           also writes README-storage-inventory.txt on the drive
-  usb-inventory scan <name|fs-uuid>       scan one enrolled drive (unit usb-inventory@<fs-uuid>)
+  usb-inventory scan <name|fs-uuid|dev>   scan one enrolled drive (unit usb-inventory@<fs-uuid>)
   usb-inventory scan-all                  scan every enrolled drive that is attached (unit usb-inventory-all)
   usb-inventory list                      show enrolled drives (name, UUID, enrolled on, attached?)
                                           and any attached USB filesystems that are not enrolled
   usb-inventory reindex                   rebuild the web pages (and copy ui.js/ui.css); run it
                                           after other servers' subtrees have been copied in
-  usb-inventory readme <name|fs-uuid>     (re)write README-storage-inventory.txt on the drive
+  usb-inventory readme <name|fs-uuid|dev> (re)write README-storage-inventory.txt on the drive
                                           (done automatically by enroll)
 
 A new snapshot is kept only when the listing differs from the latest one known on any
@@ -165,7 +165,15 @@ def read_conf():
 
 
 def resolve(arg):
-    """Accept an enrolled drive's name or its filesystem UUID; return the UUID."""
+    """Accept an enrolled drive's name, its filesystem UUID or its device (/dev/sdX1); return the UUID."""
+    if arg.startswith("/dev/"):
+        try:
+            uuid = udev_props(os.path.realpath(arg)).get("ID_FS_UUID", "")
+        except Failed as e:
+            sys.exit(f"{arg}: {e}")
+        if not uuid:
+            sys.exit(f"{arg}: no filesystem UUID (is it a partition with a filesystem?)")
+        return uuid
     for uuid, (name, _) in read_conf().items():
         if arg == name:
             return uuid
@@ -643,10 +651,15 @@ def main():
     in_unit = bool(os.environ.get("INVOCATION_ID"))       # set by systemd for unit processes
     if a[0] in ("scan", "scan-all") and not in_unit:
         # scans need the unit's CAP_DAC_READ_SEARCH to list every file: run them there
-        unit = "usb-inventory-all.service" if a[0] == "scan-all" else \
-            f"usb-inventory@{resolve(a[1]) if len(a) == 2 else ''}.service"
         if a[0] == "scan" and len(a) != 2:
             sys.exit(__doc__)
+        if a[0] == "scan":
+            uuid = resolve(a[1])
+            if uuid.lower() not in read_conf():
+                sys.exit(f"{a[1]}: not an enrolled drive (see: usb-inventory list)")
+            unit = f"usb-inventory@{uuid}.service"
+        else:
+            unit = "usb-inventory-all.service"
         log(f"starting {unit} (log: journalctl -u {unit})")
         since = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         rc = subprocess.run(["systemctl", "start", "--wait", unit]).returncode

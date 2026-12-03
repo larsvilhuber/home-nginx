@@ -1,9 +1,10 @@
-// usb-inventory: let @USER@ start, stop and restart its own units, and nothing else.
+// usb-inventory: let @USER@ start, stop and restart its own units, and nothing else
+// ("ref" is what `systemctl start --wait` asks for to follow the unit until it ends).
 polkit.addRule(function(action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "@USER@") {
         var unit = action.lookup("unit") || "", verb = action.lookup("verb") || "";
         if (/^usb-inventory(-all)?(@[^\/]+)?\.service$/.test(unit) &&
-            (verb == "start" || verb == "stop" || verb == "restart"))
+            (verb == "start" || verb == "stop" || verb == "restart" || verb == "ref"))
             return polkit.Result.YES;
     }
 });
