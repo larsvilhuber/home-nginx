@@ -34,10 +34,10 @@ const STR = {
 <ol>
 <li>Plug the drive into a server and find its partition: <pre>usb-inventory list</pre>(its last section lists attached USB drives that are not enrolled yet, with their device such as <code>/dev/sdc1</code>), or <pre>lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MODEL</pre></li>
 <li>Enroll it. The name is suggested automatically as <code>&lt;vendor&gt;-&lt;size&gt;-&lt;first 8 characters of the filesystem UUID&gt;</code>, or give your own after the device:
-<pre>sudo usb-inventory enroll /dev/sdX1
-sudo usb-inventory enroll /dev/sdX1 my-name</pre>This also writes <code>README-storage-inventory.txt</code> at the top of the drive, explaining what is recorded and where (rewrite it with <code>sudo usb-inventory readme &lt;name&gt;</code>).</li>
+<pre>sudo -u homesync usb-inventory enroll /dev/sdX1
+sudo -u homesync usb-inventory enroll /dev/sdX1 my-name</pre>This also writes <code>README-storage-inventory.txt</code> at the top of the drive, explaining what is recorded and where (rewrite it with <code>sudo -u homesync usb-inventory readme &lt;name&gt;</code>).</li>
 <li>Take the first list right away (otherwise it happens at the next plug-in or weekly run):
-<pre>sudo usb-inventory scan-all</pre></li>
+<pre>sudo -u homesync usb-inventory scan-all</pre></li>
 <li>Print a QR label for <code>https://{here}/storage/&lt;name&gt;/</code> and stick it on the drive. Every server shows the same lists at the same path, so the label works on any of them (just change the server name).</li>
 </ol>
 <h2>When lists are recorded</h2>
@@ -53,18 +53,20 @@ wd-1tb-0c204732          0c204732-e93e-422e-8588-72092b14a801     attached /dev/
 hitachi-2tb-7bf7765a     7bf7-765a                                attached /dev/sde1
 wd-2tb-eef7d7fb          eef7-d7fb                                not attached
 
-Attached USB filesystems NOT enrolled (enroll with: sudo usb-inventory enroll &lt;device&gt;):
+Attached USB filesystems NOT enrolled (enroll with: sudo -u homesync usb-inventory enroll &lt;device&gt;):
   /dev/sdc1    32bc1708-3521-4691-9db4-6e20414d7b16     ext4    29.8G  WDC WD80EMAZ-00WJTA0</pre>
 <p>Then record it now (the drive must be plugged in):</p>
-<pre>sudo usb-inventory scan wd-1tb-0c204732                        # by name
-sudo usb-inventory scan 0c204732-e93e-422e-8588-72092b14a801   # or by UUID</pre>
+<pre>sudo -u homesync usb-inventory scan wd-1tb-0c204732                        # by name
+sudo -u homesync usb-inventory scan 0c204732-e93e-422e-8588-72092b14a801   # or by UUID</pre>
 <p>Other places the UUID appears: the drive’s own page here (line “Filesystem”), the file <code>README-storage-inventory.txt</code> at the top of the drive, the first column of <code>/etc/usb-inventory/drives.conf</code>, and, for any attached drive, <code>lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MODEL</code> or <code>sudo blkid /dev/sdX1</code>.</p>
+<h2>Permissions</h2>
+<p>Everything runs as the unprivileged user <code>homesync</code>, never as root: it owns <code>/home/usb-storage</code> and <code>/etc/usb-inventory/drives.conf</code>. Scans run in systemd units that may read (not change) every file on the drive. Mounting and writing the README on a drive go through <code>/usr/local/sbin/usb-inventory-helper</code>, the only command <code>homesync</code> may run with sudo; it only handles USB drives. A drive must not be mounted when it is enrolled (the README is written to it).</p>
 <h2>Several servers</h2>
-<p>Each server ({srv}) records the drives plugged into it in its own folder, <code>/home/usb-storage/hosts/&lt;server&gt;/</code>, and never writes into another server’s folder. The other servers’ folders are copied over by a separate sync, after which <code>sudo usb-inventory reindex</code> updates these pages. These pages combine all servers’ folders and show which server saw each drive last.</p>
+<p>Each server ({srv}) records the drives plugged into it in its own folder, <code>/home/usb-storage/hosts/&lt;server&gt;/</code>, and never writes into another server’s folder. The other servers’ folders are copied over by a separate sync, after which <code>sudo -u homesync usb-inventory reindex</code> updates these pages. These pages combine all servers’ folders and show which server saw each drive last.</p>
 <h2>Other commands</h2>
-<pre>sudo usb-inventory scan-all           # record every enrolled drive that is attached
-sudo usb-inventory readme &lt;name&gt;      # rewrite README-storage-inventory.txt on the drive
-sudo usb-inventory reindex            # rebuild these pages
+<pre>sudo -u homesync usb-inventory scan-all   # record every enrolled drive that is attached
+sudo -u homesync usb-inventory readme &lt;name&gt;      # rewrite README-storage-inventory.txt on the drive
+sudo -u homesync usb-inventory reindex            # rebuild these pages
 usb-inventory --help                  # all commands
 journalctl -u 'usb-inventory*'        # logs</pre>
 <p>To stop recording a drive, remove its line from <code>drives.conf</code>. Its existing lists stay in <code>/home/usb-storage/hosts/&lt;server&gt;/&lt;name&gt;/</code> until deleted. Remove the line on the server where the drive was enrolled (<code>usb-inventory list</code> shows which). Reformatting a drive gives it a new UUID, so it must be enrolled again under a new name.</p>`,
@@ -97,10 +99,10 @@ journalctl -u 'usb-inventory*'        # logs</pre>
 <ol>
 <li>Branchez le disque sur un serveur et repérez sa partition : <pre>usb-inventory list</pre>(sa dernière partie liste les disques USB branchés pas encore inscrits, avec leur périphérique, par ex. <code>/dev/sdc1</code>), ou <pre>lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MODEL</pre></li>
 <li>Inscrivez-le (le nom proposé est <code>&lt;fabricant&gt;-&lt;taille&gt;-&lt;8 premiers caractères de l’UUID du système de fichiers&gt;</code>, ou indiquez le vôtre après le périphérique) :
-<pre>sudo usb-inventory enroll /dev/sdX1
-sudo usb-inventory enroll /dev/sdX1 mon-nom</pre>Cela écrit aussi <code>README-storage-inventory.txt</code> à la racine du disque, expliquant ce qui est relevé et où (pour le réécrire : <code>sudo usb-inventory readme &lt;nom&gt;</code>).</li>
+<pre>sudo -u homesync usb-inventory enroll /dev/sdX1
+sudo -u homesync usb-inventory enroll /dev/sdX1 mon-nom</pre>Cela écrit aussi <code>README-storage-inventory.txt</code> à la racine du disque, expliquant ce qui est relevé et où (pour le réécrire : <code>sudo -u homesync usb-inventory readme &lt;nom&gt;</code>).</li>
 <li>Relevez la première liste tout de suite (sinon elle sera faite au prochain branchement ou au relevé hebdomadaire) :
-<pre>sudo usb-inventory scan-all</pre></li>
+<pre>sudo -u homesync usb-inventory scan-all</pre></li>
 <li>Imprimez une étiquette QR pointant vers <code>https://{here}/storage/&lt;nom&gt;/</code> et collez-la sur le disque. Tous les serveurs montrent les mêmes listes au même chemin : l’étiquette fonctionne sur chacun (en changeant le nom du serveur).</li>
 </ol>
 <h2>Quand les listes sont relevées</h2>
@@ -116,18 +118,20 @@ wd-1tb-0c204732          0c204732-e93e-422e-8588-72092b14a801     attached /dev/
 hitachi-2tb-7bf7765a     7bf7-765a                                attached /dev/sde1
 wd-2tb-eef7d7fb          eef7-d7fb                                not attached
 
-Attached USB filesystems NOT enrolled (enroll with: sudo usb-inventory enroll &lt;device&gt;):
+Attached USB filesystems NOT enrolled (enroll with: sudo -u homesync usb-inventory enroll &lt;device&gt;):
   /dev/sdc1    32bc1708-3521-4691-9db4-6e20414d7b16     ext4    29.8G  WDC WD80EMAZ-00WJTA0</pre>
 <p>(« attached » = branché, « not attached » = non branché ; la dernière partie liste les disques USB branchés mais pas inscrits.) Puis relevez-le maintenant (le disque doit être branché) :</p>
-<pre>sudo usb-inventory scan wd-1tb-0c204732                        # par nom
-sudo usb-inventory scan 0c204732-e93e-422e-8588-72092b14a801   # ou par UUID</pre>
+<pre>sudo -u homesync usb-inventory scan wd-1tb-0c204732                        # par nom
+sudo -u homesync usb-inventory scan 0c204732-e93e-422e-8588-72092b14a801   # ou par UUID</pre>
 <p>L’UUID figure aussi : sur la page du disque ici (ligne « Système de fichiers »), dans le fichier <code>README-storage-inventory.txt</code> à la racine du disque, dans la première colonne de <code>/etc/usb-inventory/drives.conf</code> et, pour tout disque branché, via <code>lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MODEL</code> ou <code>sudo blkid /dev/sdX1</code>.</p>
+<h2>Permissions</h2>
+<p>Tout tourne sous l’utilisateur non privilégié <code>homesync</code>, jamais en root : il possède <code>/home/usb-storage</code> et <code>/etc/usb-inventory/drives.conf</code>. Les relevés tournent dans des unités systemd qui peuvent lire (pas modifier) tous les fichiers du disque. Le montage et l’écriture du README sur un disque passent par <code>/usr/local/sbin/usb-inventory-helper</code>, la seule commande que <code>homesync</code> peut lancer avec sudo ; il ne traite que les disques USB. Un disque ne doit pas être monté au moment de son inscription (le README y est écrit).</p>
 <h2>Plusieurs serveurs</h2>
-<p>Chaque serveur ({srv}) relève les disques branchés sur lui dans son propre dossier, <code>/home/usb-storage/hosts/&lt;serveur&gt;/</code>, et n’écrit jamais dans le dossier d’un autre serveur. Les dossiers des autres serveurs sont copiés par une synchronisation distincte, après quoi <code>sudo usb-inventory reindex</code> met ces pages à jour. Ces pages combinent les dossiers de tous les serveurs et indiquent quel serveur a vu chaque disque en dernier.</p>
+<p>Chaque serveur ({srv}) relève les disques branchés sur lui dans son propre dossier, <code>/home/usb-storage/hosts/&lt;serveur&gt;/</code>, et n’écrit jamais dans le dossier d’un autre serveur. Les dossiers des autres serveurs sont copiés par une synchronisation distincte, après quoi <code>sudo -u homesync usb-inventory reindex</code> met ces pages à jour. Ces pages combinent les dossiers de tous les serveurs et indiquent quel serveur a vu chaque disque en dernier.</p>
 <h2>Autres commandes</h2>
-<pre>sudo usb-inventory scan-all           # relever tous les disques inscrits branchés
-sudo usb-inventory readme &lt;nom&gt;       # réécrire README-storage-inventory.txt sur le disque
-sudo usb-inventory reindex            # reconstruire ces pages
+<pre>sudo -u homesync usb-inventory scan-all           # relever tous les disques inscrits branchés
+sudo -u homesync usb-inventory readme &lt;nom&gt;       # réécrire README-storage-inventory.txt sur le disque
+sudo -u homesync usb-inventory reindex            # reconstruire ces pages
 usb-inventory --help                  # toutes les commandes
 journalctl -u 'usb-inventory*'        # journaux</pre>
 <p>Pour cesser de relever un disque, retirez sa ligne de <code>drives.conf</code>. Ses listes existantes restent dans <code>/home/usb-storage/hosts/&lt;serveur&gt;/&lt;nom&gt;/</code> jusqu’à leur suppression. Retirez la ligne sur le serveur où le disque a été inscrit (<code>usb-inventory list</code> l’indique). Reformater un disque lui donne un nouvel UUID : il faut alors l’inscrire de nouveau sous un nouveau nom.</p>`,

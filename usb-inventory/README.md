@@ -13,11 +13,29 @@ Code lives here (git); data lives in `/home/usb-storage` (not in git).
 | Repo file | Installed to |
 |-----------|--------------|
 | `usb-inventory` | `/usr/local/sbin/usb-inventory` |
+| `usb-inventory-helper` | `/usr/local/sbin/usb-inventory-helper` (root; mount/umount/README only) |
+| `systemd/usb-inventory.{sudoers,polkit.rules,tmpfiles}` | `/etc/sudoers.d/usb-inventory`, `/etc/polkit-1/rules.d/50-usb-inventory.rules`, `/etc/tmpfiles.d/usb-inventory.conf` |
 | `ui.js`, `ui.css` | `/usr/local/share/usb-inventory/` (copied to `/home/usb-storage/_assets/` by `reindex`) |
 | `systemd/99-usb-inventory.rules` | `/etc/udev/rules.d/` (scan on plug-in) |
 | `systemd/usb-inventory@.service` | per-drive scan started by udev |
 | `systemd/usb-inventory-all.{service,timer}` | weekly scan of attached drives |
 | `../nginx/usb-storage-location.conf` | nginx servers only: symlink in `/etc/nginx/snippets/`, `include`d in the port-80 server block (hibou uses Caddy instead, see below) |
+
+## Permissions: everything runs as `homesync`
+
+* `homesync` (system user, created by `install.sh`; override with `USB_USER=...`) owns
+  `/home/usb-storage`, `/etc/usb-inventory/drives.conf` and `/run/usb-inventory` (tmpfiles.d).
+  It is also meant to be the user of the later server-to-server sync.
+* Scans run in `usb-inventory@<fs-uuid>.service` / `usb-inventory-all.service` with `User=homesync`
+  and `AmbientCapabilities=CAP_DAC_READ_SEARCH` (list every file, change none). `usb-inventory scan`
+  typed in a shell just starts that unit and shows its log.
+* `usb-inventory-helper` (root, `systemd/usb-inventory.sudoers`) is the only command `homesync`
+  may sudo: mount read-only with `nosuid,nodev,noexec` under `/run/usb-inventory`, unmount there,
+  write the README. It accepts only filesystems on USB devices.
+* polkit (`systemd/usb-inventory.polkit.rules`) lets `homesync` start/stop/restart the
+  `usb-inventory*` units and nothing else; it is in `systemd-journal` to read their logs.
+* Commands: `sudo -u homesync usb-inventory list|enroll|scan|scan-all|readme|reindex`.
+* `@USER@` in the `systemd/` templates is filled in by `install.sh`.
 
 Install or update: `sudo /home/www/usb-inventory/install.sh` (idempotent; it never touches
 the data or `/etc/usb-inventory/{drives.conf,host}`).
@@ -48,19 +66,18 @@ Each server writes **only** its own subtree; nothing is ever merged on disk:
 
 ### Sync (not yet set up; to be done together with the space1 ↔ space2 sync)
 
-`usb-inventory` runs as root and deliberately has no sync. The sync must run as an
-unprivileged sync user with a restricted ssh key. What it has to do for these listings:
+`usb-inventory` deliberately has no sync. The sync should run as `homesync` with a restricted
+ssh key (e.g. `rrsync -ro /home/usb-storage/hosts/<server>` as the forced command on the peer;
+`homesync` then needs a login shell there, it is created with `nologin`). What it has to do for these listings:
 
 * For each other server `<peer>`: mirror `<peer>:/home/usb-storage/hosts/<peer>/` to
   `/home/usb-storage/hosts/<peer>/` here (`rsync -rt --delete --delay-updates --exclude='.*' --exclude='*.tmp'`).
   Pull only that one subtree; never write `hosts/<this-server>/` or anything outside `hosts/<peer>/`.
   A failed or skipped run only leaves that peer's part out of date.
 * Reading on the peer needs nothing special (the files are world-readable). Writing here needs the
-  sync user to own `hosts/<peer>/` (e.g. `sudo install -d -o <sync-user> /home/usb-storage/hosts/<peer>`).
-* Afterwards run `usb-inventory reindex` as root so new drives get pages and `hosts.json` lists the
-  peer, e.g. a root systemd `.path` unit watching `/home/usb-storage/hosts/<peer>/drives.json`
-  that starts a oneshot `usb-inventory reindex`. The sync user then never needs root.
-* Until that exists, copying the subtree by hand and running `sudo usb-inventory reindex` works.
+  sync user to own `hosts/<peer>/`: run the sync as `homesync`, which already owns all of `/home/usb-storage`.
+* Afterwards run `usb-inventory reindex` (as `homesync`, no privileges needed) so new drives get
+  pages and `hosts.json` lists the peer.
 
 ### hibou (Caddy)
 

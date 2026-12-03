@@ -1,0 +1,111 @@
+#!/usr/bin/python3 -I
+"""usb-inventory-helper: the only part of usb-inventory that runs as root.
+
+The usb-inventory user may run it through sudo (see sudoers.in). It does exactly three things,
+and only for filesystems on USB devices, and only under /run/usb-inventory:
+
+  usb-inventory-helper mount <device>     mount read-only (nosuid,nodev,noexec; ext* noload,
+                                          xfs norecovery) on a new directory, print its path
+  usb-inventory-helper umount <path>      unmount a mount made above and remove its directory
+  usb-inventory-helper readme <device>    write stdin (max 16 KB) as README-storage-inventory.txt
+                                          at the top of the filesystem (mounted rw,nosuid,nodev,
+                                          noexec just for this), remove README-hibou-storage.txt
+"""
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+
+MNT_BASE = "/run/usb-inventory"
+README_NAME = "README-storage-inventory.txt"
+OLD_README_NAME = "README-hibou-storage.txt"
+SAFE = "nosuid,nodev,noexec"
+RO_OPTS = {"ext2": "ro,noload", "ext3": "ro,noload", "ext4": "ro,noload", "xfs": "ro,norecovery"}
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+
+
+def die(msg):
+    sys.exit(f"usb-inventory-helper: {msg}")
+
+
+def run(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True, env=ENV)
+    if r.returncode:
+        die(f"{cmd[0]} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def usb_filesystem(arg):
+    """Validate that arg is a block device holding a filesystem on a USB device; return (dev, fstype)."""
+    dev = os.path.realpath(arg)
+    if not dev.startswith("/dev/") or not os.path.exists(dev) or not stat.S_ISBLK(os.stat(dev).st_mode):
+        die(f"{arg}: not a block device")
+    props = dict(l.split("=", 1) for l in run(["udevadm", "info", "-q", "property", "-n", dev]).splitlines() if "=" in l)
+    if props.get("ID_BUS") != "usb" and "-usb-" not in props.get("ID_PATH", ""):
+        die(f"{dev}: not a USB device")
+    if props.get("ID_FS_USAGE") != "filesystem" or not props.get("ID_FS_TYPE"):
+        die(f"{dev}: no filesystem")
+    return dev, props["ID_FS_TYPE"]
+
+
+def our_mount(arg):
+    path = os.path.realpath(arg)
+    if os.path.dirname(path) != MNT_BASE or not os.path.ismount(path):
+        die(f"{arg}: not a mount made by this helper")
+    return path
+
+
+def new_dir():
+    os.makedirs(MNT_BASE, exist_ok=True)
+    return tempfile.mkdtemp(dir=MNT_BASE)
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) != 2 or a[0] not in ("mount", "umount", "readme"):
+        die(__doc__)
+    if a[0] == "mount":
+        dev, fstype = usb_filesystem(a[1])
+        mp = new_dir()
+        try:
+            run(["mount", "-o", f"{RO_OPTS.get(fstype, 'ro')},{SAFE}", dev, mp])
+        except SystemExit:
+            os.rmdir(mp)
+            raise
+        print(mp)
+    elif a[0] == "umount":
+        mp = our_mount(a[1])
+        if subprocess.run(["umount", mp], env=ENV).returncode:
+            subprocess.run(["umount", "-l", mp], env=ENV)
+        try:
+            os.rmdir(mp)
+        except OSError:
+            pass
+    else:
+        dev, _ = usb_filesystem(a[1])
+        text = sys.stdin.buffer.read(16385)
+        if len(text) > 16384:
+            die("README text too long")
+        out = run(["findmnt", "-n", "-o", "TARGET", "--source", dev]).strip().splitlines() \
+            if subprocess.run(["findmnt", "--source", dev], capture_output=True, env=ENV).returncode == 0 else []
+        if out:
+            die(f"{dev} is mounted at {out[0]}; unmount it first")
+        mp = new_dir()
+        run(["mount", "-o", f"rw,{SAFE}", dev, mp])
+        try:
+            path = os.path.join(mp, README_NAME)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+            with os.fdopen(fd, "wb") as f:
+                f.write(text)
+            old = os.path.join(mp, OLD_README_NAME)
+            if os.path.isfile(old) and not os.path.islink(old):
+                os.remove(old)
+            print(path)
+        finally:
+            run(["umount", mp])
+            os.rmdir(mp)
+
+
+if __name__ == "__main__":
+    main()

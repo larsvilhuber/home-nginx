@@ -5,7 +5,7 @@ Runs on several servers (hibou, oiseau, ...). Each server writes ONLY its own su
     /home/usb-storage/hosts/<this-server>/<drive>/state.json, snapshots/<id>/files.tsv
     /home/usb-storage/hosts/<this-server>/drives.json, drives.conf (published copy)
 and never writes another server's subtree. Copying the other servers' subtrees here is done
-by a separate, unprivileged sync (not by this tool, which runs as root). The web pages
+by a separate sync. The web pages
 (https://<server>/storage/<drive>/) combine all subtrees in the browser, so every
 server shows the same, unified view, with "last seen on <server>" for each scan.
 
@@ -13,9 +13,18 @@ A drive is enrolled if its filesystem UUID is in /etc/usb-inventory/drives.conf 
 server OR in the published drives.conf of any other server present here (so a drive enrolled
 on hibou is also recorded when plugged into oiseau, once hibou's subtree has been copied over).
 
-  usb-inventory enroll /dev/sdX1 [name]   add a drive (name defaults to <vendor>-<size>-<uuid8>)
-  usb-inventory scan <name|fs-uuid>       scan one enrolled drive (used by udev with the UUID)
-  usb-inventory scan-all                  scan every enrolled drive that is attached (weekly timer)
+Runs as the unprivileged user in /etc/usb-inventory/user (default: homesync), never as root:
+  * scans run in systemd units (User=homesync, AmbientCapabilities=CAP_DAC_READ_SEARCH, so every
+    file can be listed but none written); `scan` and `scan-all` typed in a shell just start them;
+  * mounting/unmounting and writing the README on a drive go through the root helper
+    /usr/local/sbin/usb-inventory-helper, the only command homesync may run with sudo;
+  * homesync may start/stop the usb-inventory units (polkit rule).
+Run the other commands as that user:  sudo -u homesync usb-inventory <command>
+
+  usb-inventory enroll /dev/sdX1 [name]   add a drive (name defaults to <vendor>-<size>-<uuid8>);
+                                          the drive must not be mounted (README is written to it)
+  usb-inventory scan <name|fs-uuid>       scan one enrolled drive (unit usb-inventory@<fs-uuid>)
+  usb-inventory scan-all                  scan every enrolled drive that is attached (unit usb-inventory-all)
   usb-inventory list                      show enrolled drives (name, UUID, enrolled on, attached?)
                                           and any attached USB filesystems that are not enrolled
   usb-inventory reindex                   rebuild the web pages (and copy ui.js/ui.css); run it
@@ -39,7 +48,7 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
+import pwd
 
 ROOT = "/home/usb-storage"
 HOSTS_DIR = os.path.join(ROOT, "hosts")
@@ -47,13 +56,14 @@ ETC = "/etc/usb-inventory"
 CONF = os.path.join(ETC, "drives.conf")
 HOST_FILE = os.path.join(ETC, "host")
 LEGACY_HOST = "hibou"          # the only server that ran the single-server version
-MNT_BASE = "/run/usb-inventory"
-LOCK = "/run/lock/usb-inventory.lock"
+USER_FILE = os.path.join(ETC, "user")
+RUN_DIR = "/run/usb-inventory"           # owned by the user (tmpfiles.d); the helper mounts in here
+LOCK = os.path.join(RUN_DIR, "lock")
+HELPER = ["sudo", "-n", "/usr/local/sbin/usb-inventory-helper"]
 SKIP_TOP = {"lost+found", "$RECYCLE.BIN", "System Volume Information", ".Spotlight-V100",
             ".fseventsd", ".Trashes", ".TemporaryItems", ".DocumentRevisions-V100"}
 ASSETS = "/usr/local/share/usb-inventory"
 README_NAME = "README-storage-inventory.txt"
-OLD_README_NAME = "README-hibou-storage.txt"
 MAX_SCANS = 300                # scan-log entries kept per drive per server
 
 
@@ -65,7 +75,15 @@ def this_host():
     return h.split(".")[0].lower()
 
 
+def run_user():
+    try:
+        return open(USER_FILE).read().split()[0]
+    except (OSError, IndexError):
+        return "homesync"
+
+
 HOST = this_host()
+USER = run_user()
 MY = os.path.join(HOSTS_DIR, HOST)
 
 
@@ -73,8 +91,15 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
+class Failed(Exception):
+    pass
+
+
 def run(cmd):
-    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        raise Failed(r.stderr.strip() or f"{cmd[0]} exited with {r.returncode}")
+    return r.stdout
 
 
 def disp(s):
@@ -215,21 +240,13 @@ class Mounted:
         if out.strip():
             self.mp = json.loads(out)["filesystems"][0]["target"]
             return self.mp
-        os.makedirs(MNT_BASE, exist_ok=True)
-        self.mp = tempfile.mkdtemp(dir=MNT_BASE)
-        opts = {"ext3": "ro,noload", "ext4": "ro,noload", "xfs": "ro,norecovery"}.get(self.fstype, "ro")
-        run(["mount", "-o", opts, self.dev, self.mp])
+        self.mp = run(HELPER + ["mount", self.dev]).strip()    # read-only, nosuid,nodev,noexec
         self.ours = True
         return self.mp
 
     def __exit__(self, *exc):
         if self.ours:
-            if subprocess.run(["umount", self.mp]).returncode:
-                subprocess.run(["umount", "-l", self.mp])
-            try:
-                os.rmdir(self.mp)
-            except OSError:
-                pass
+            subprocess.run(HELPER + ["umount", self.mp])
 
 
 # ---------------------------------------------------------------- scanning
@@ -570,29 +587,11 @@ def write_readme(uuid):
     text = README.format(name=name, urls=urls, model=info["model"], serial=info["serial"],
                          size=human(info["disk_size"]), uuid=uuid, date=date, host=enrolled_on,
                          servers=", ".join(servers))
-    out = json.loads(subprocess.run(["findmnt", "-J", "-o", "TARGET,OPTIONS", "--source", dev],
-                                    capture_output=True, text=True).stdout or '{"filesystems": []}')["filesystems"]
-    tmp = None
-    if out:
-        mp = out[0]["target"]
-        if "rw" not in out[0]["options"].split(","):
-            sys.exit(f"{name}: mounted read-only at {mp}; cannot write README")
-    else:
-        os.makedirs(MNT_BASE, exist_ok=True)
-        mp = tmp = tempfile.mkdtemp(dir=MNT_BASE)
-        run(["mount", "-o", "rw", dev, mp])
-    try:
-        path = os.path.join(mp, README_NAME)
-        with open(path, "w", encoding="utf-8", newline="\r\n") as f:   # CRLF so Windows Notepad is happy too
-            f.write(text)
-        os.chmod(path, 0o644)
-        if os.path.exists(os.path.join(mp, OLD_README_NAME)):
-            os.remove(os.path.join(mp, OLD_README_NAME))
-        log(f"{name}: wrote {path}")
-    finally:
-        if tmp:
-            run(["umount", tmp])
-            os.rmdir(tmp)
+    data = text.replace("\n", "\r\n").encode("utf-8")       # CRLF so Windows Notepad is happy too
+    r = subprocess.run(HELPER + ["readme", dev], input=data, capture_output=True)
+    if r.returncode:
+        sys.exit(f"{name}: could not write {README_NAME}: {r.stderr.decode().strip()}")
+    log(f"{name}: wrote {README_NAME} on {dev}")
 
 
 def enroll(dev, name=None):
@@ -635,20 +634,36 @@ def main():
             print(f"{name:28} {uuid:40} {on:12} {'attached ' + dev if dev else 'not attached'}")
         other = unenrolled_usb()
         if other:
-            print("\nAttached USB filesystems NOT enrolled (enroll with: sudo usb-inventory enroll <device>):")
+            print(f"\nAttached USB filesystems NOT enrolled (enroll with: sudo -u {USER} usb-inventory enroll <device>):")
             for path, uuid, fstype, size, label, model in other:
                 print(f"  {path:12} {uuid:40} {fstype:6} {size:>6}  {model}{'  label=' + label if label else ''}")
         return 0
-    if os.geteuid() != 0:
-        sys.exit("must run as root")
-    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    if pwd.getpwuid(os.geteuid()).pw_name != USER:
+        sys.exit(f"run as {USER}: sudo -u {USER} usb-inventory {' '.join(a)}")
+    in_unit = bool(os.environ.get("INVOCATION_ID"))       # set by systemd for unit processes
+    if a[0] in ("scan", "scan-all") and not in_unit:
+        # scans need the unit's CAP_DAC_READ_SEARCH to list every file: run them there
+        unit = "usb-inventory-all.service" if a[0] == "scan-all" else \
+            f"usb-inventory@{resolve(a[1]) if len(a) == 2 else ''}.service"
+        if a[0] == "scan" and len(a) != 2:
+            sys.exit(__doc__)
+        log(f"starting {unit} (log: journalctl -u {unit})")
+        since = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        rc = subprocess.run(["systemctl", "start", "--wait", unit]).returncode
+        subprocess.run(["journalctl", "-q", "-o", "cat", "--no-pager", "-u", unit, "--since", since,
+                        "SYSLOG_IDENTIFIER=usb-inventory"])
+        return rc
+    os.makedirs(RUN_DIR, exist_ok=True)
     lock = open(LOCK, "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     os.makedirs(MY, exist_ok=True)
     if a[0] == "enroll" and len(a) in (2, 3):
         return enroll(*a[1:])
     if a[0] == "scan" and len(a) == 2:
-        return scan(a[1])
+        try:
+            return scan(a[1])
+        except Failed as e:
+            sys.exit(f"{a[1]}: scan failed: {e}")
     if a[0] == "scan-all":
         rc = 0
         for uuid in read_conf():

@@ -1,0 +1,2 @@
+# mount points for usb-inventory-helper, and the usb-inventory lock
+d /run/usb-inventory 0755 @USER@ @USER@ -

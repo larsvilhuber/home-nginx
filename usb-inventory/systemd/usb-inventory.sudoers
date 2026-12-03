@@ -1,0 +1,3 @@
+# usb-inventory: the only root command @USER@ may run (mount/umount/README on USB drives;
+# it validates its arguments itself).
+@USER@ ALL=(root) NOPASSWD: /usr/local/sbin/usb-inventory-helper

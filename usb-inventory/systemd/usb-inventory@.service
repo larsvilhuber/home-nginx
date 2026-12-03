@@ -3,6 +3,12 @@ Description=File listing of USB drive %i (if enrolled)
 
 [Service]
 Type=oneshot
+User=@USER@
+Group=@USER@
+# list every file on the drive without being able to change anything; mounting goes
+# through sudo /usr/local/sbin/usb-inventory-helper (so NoNewPrivileges must stay off)
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+SyslogIdentifier=usb-inventory
 ExecStart=/usr/local/sbin/usb-inventory scan %i
 Nice=10
 IOSchedulingClass=idle

@@ -3,6 +3,10 @@ Description=File listings of all attached enrolled drives
 
 [Service]
 Type=oneshot
+User=@USER@
+Group=@USER@
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+SyslogIdentifier=usb-inventory
 ExecStart=/usr/local/sbin/usb-inventory scan-all
 Nice=10
 IOSchedulingClass=idle
