@@ -8,8 +8,9 @@ and only for filesystems on USB devices, and only under /run/usb-inventory:
                                           xfs norecovery) on a new directory, print its path
   usb-inventory-helper umount <path>      unmount a mount made above and remove its directory
   usb-inventory-helper readme <device>    write stdin (max 16 KB) as README-storage-inventory.txt
-                                          at the top of the filesystem (mounted rw,nosuid,nodev,
-                                          noexec just for this), remove README-hibou-storage.txt
+                                          at the top of the filesystem, remove README-hibou-storage.txt;
+                                          uses the existing mount if the filesystem is mounted
+                                          read-write, else mounts it rw,nosuid,nodev,noexec just for this
 """
 import os
 import stat
@@ -87,12 +88,18 @@ def main():
         text = sys.stdin.buffer.read(16385)
         if len(text) > 16384:
             die("README text too long")
-        out = run(["findmnt", "-n", "-o", "TARGET", "--source", dev]).strip().splitlines() \
-            if subprocess.run(["findmnt", "--source", dev], capture_output=True, env=ENV).returncode == 0 else []
-        if out:
-            die(f"{dev} is mounted at {out[0]}; unmount it first")
-        mp = new_dir()
-        run(["mount", "-o", f"rw,{SAFE}", dev, mp])
+        r = subprocess.run(["findmnt", "-n", "-o", "TARGET,OPTIONS", "--source", dev],
+                           capture_output=True, text=True, env=ENV)
+        mounts = [l.split(None, 1) for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
+        rw = [t for t, o in mounts if "rw" in o.split(",")]
+        if mounts and not rw:
+            die(f"{dev} is mounted read-only at {mounts[0][0]}; cannot write the README")
+        tmp = None
+        if rw:
+            mp = rw[0]
+        else:
+            mp = tmp = new_dir()
+            run(["mount", "-o", f"rw,{SAFE}", dev, mp])
         try:
             path = os.path.join(mp, README_NAME)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
@@ -103,8 +110,9 @@ def main():
                 os.remove(old)
             print(path)
         finally:
-            run(["umount", mp])
-            os.rmdir(mp)
+            if tmp:
+                run(["umount", tmp])
+                os.rmdir(tmp)
 
 
 if __name__ == "__main__":

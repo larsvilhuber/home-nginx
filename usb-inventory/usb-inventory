@@ -22,7 +22,7 @@ Runs as the unprivileged user in /etc/usb-inventory/user (default: homesync), ne
 Run the other commands as that user:  sudo -u homesync usb-inventory <command>
 
   usb-inventory enroll /dev/sdX1 [name]   add a drive (name defaults to <vendor>-<size>-<uuid8>);
-                                          the drive must not be mounted (README is written to it)
+                                          also writes README-storage-inventory.txt on the drive
   usb-inventory scan <name|fs-uuid>       scan one enrolled drive (unit usb-inventory@<fs-uuid>)
   usb-inventory scan-all                  scan every enrolled drive that is attached (unit usb-inventory-all)
   usb-inventory list                      show enrolled drives (name, UUID, enrolled on, attached?)
@@ -616,7 +616,7 @@ def enroll(dev, name=None):
     try:
         write_readme(info["uuid"])
     except (SystemExit, Exception) as e:
-        log(f"{name}: could not write {README_NAME} on the drive: {e}")
+        log(str(e))
     refresh_pages()
     return 0
 
