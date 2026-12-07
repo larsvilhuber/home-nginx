@@ -51,6 +51,11 @@
         display: inline-block;
         text-align: center;
     }
+    .na {                       /* a service this site does not run yet: shown, not linked */
+        color: #888;
+        cursor: help;
+        text-decoration: underline dotted;
+    }
     .ts-icon {
         height: 0.9em;
         width: 0.9em;
@@ -271,6 +276,28 @@ in your browser or OS.</p>
   <li>
     <i class="fa fa-sitemap fa-rotate-270 site-icon"></i>
     <a href="http://oiseau:20211/">NetAlertx</a>
+  </li>
+  <li>
+    <img src="/icons/lms.ico" alt="Squeeze server Icon" class="site-icon">
+    <span class="na" title="not implemented yet">Squeeze server</span>
+    <ol>
+      <li>
+        <img src="/icons/lms.ico" alt="Media tools icon" class="site-icon">
+        <a href="https://oiseau/cd.html">Media tools</a> (Shelf labels print on oiseau's label printer; Check, Tag and Cataloguer save to hibou; Play controls hibou's players for now)
+      </li>
+      <li>
+        <img src="/icons/lms.ico" alt="CD ripper icon" class="site-icon">
+        <span class="na" title="not implemented yet">CD Ripper</span>
+      </li>
+    </ol>
+  </li>
+  <li>
+    <i class="fa-solid fa-film site-icon" title="Jellyfin icon"></i>
+    <span class="na" title="not implemented yet">Jellyfin</span>
+  </li>
+  <li>
+    <img src="/icons/shelf.svg" alt="Shelf icon" class="site-icon">
+    <a href="https://hibou:18443/">Shelf</a> (book catalog on hibou: scan ISBNs, track the library) (seulement avec <img src="/icons/tailscale.svg" alt="Tailscale" title="Tailscale" class="ts-icon">Tailscale activé)
   </li>
   <li>
     <i class="fa-solid fa-database site-icon" title="storage icon"></i>
