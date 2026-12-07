@@ -8,7 +8,7 @@
 - **Dell 2816 ports:** g2 **unifi-2** (`.242`, AP) and its wifi clients · g3 obi (`.251`) · g6 uplink · g8 laser (`.230`, Brother printer) · g9 the 2808.
 - **Dell 2808 ports:** g1 uplink to the 2816's g9 · g3 the **Hilo hub** (`hilo`, `.247`) · g4 oiseau · g5 inkjet (`.231`, Epson) · g7 the **Lutron hub** (`Lutron-hub`, `.240`) · g8 hubitat (`.246`).
 - Names come only from DHCP reservations on OPNsense (via DNS). Never set them in UniFi.
-- **Reverse DNS for VLAN 10 is missing:** `wyze4` resolves to `192.168.10.124`, but `192.168.10.x` has no PTR records (NXDOMAIN, 2026-11-30). The map takes names from reverse DNS only, so IoT devices show as bare addresses until OPNsense's resolver publishes PTRs for the IoT reservations.
+- **Reverse DNS for VLAN 10:** the PTRs live in Dnsmasq (port 53053 on OPNsense). Unbound answers private reverse zones itself, so it needs a Query Forwarding entry `10.168.192.in-addr.arpa` → `127.0.0.1` port 53053, like the one for `1.168.192.in-addr.arpa`. Added 2026-12-05. Without it the map shows IoT devices as bare addresses.
 
 ## UniFi
 
