@@ -43,6 +43,13 @@
   ol { padding-left:1.3em; margin:6px 0; } li { margin:3px 0; }
   a { color:var(--acc); }
   html.embed h1, html.embed .sub, html.embed .back { display:none; }
+  [hidden] { display:none !important; }
+  .ptabs { display:flex; gap:4px; margin:4px 0 10px; border-bottom:2px solid #8884; }
+  .ptabs button { background:none; color:var(--mut); border-radius:8px 8px 0 0; padding:8px 12px; margin-bottom:-2px; border-bottom:2px solid transparent; font-weight:600; }
+  .ptabs button[aria-selected=true] { color:var(--acc); border-bottom-color:var(--acc); }
+  pre { white-space:pre-wrap; word-break:break-all; font-size:.8rem; background:var(--bg); border:1px solid #8884; padding:8px; border-radius:6px; margin:6px 0; }
+  .flow { font:.78rem/1.5 ui-monospace,monospace; white-space:pre; overflow-x:auto; background:var(--bg); border:1px solid #8884; padding:8px; border-radius:6px; }
+  .card h3 { font-size:.95rem; margin:2px 0 6px; }
 </style>
 <script>if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');</script>
 </head>
@@ -51,7 +58,14 @@
   <div class="back m"><a href="/">← Hibou</a> · <a href="cd.html">Media tools</a></div>
   <h1>Shelf labels</h1>
   <div class="sub">Print Shelf's own copy labels (codes like CV-000012, with the title) one at a time on the label printer (Supvan, 40 × 30 mm), instead of on an Avery sheet. Shelf is only read.</div>
+  <div class="ptabs" role="tablist" id="ptabs">
+    <button type="button" role="tab" data-page="print" aria-selected="true">Print labels</button>
+    <button type="button" role="tab" data-page="admin" aria-selected="false">Admin: other sites</button>
+  </div>
   <div id="status" role="status"></div>
+
+  <div id="pg-print" role="tabpanel">
+  <div class="m" style="margin-bottom:6px">Prints on the labeller at <b class="sitename"></b> (the server this page came from).</div>
 
   <div id="after" class="card" style="display:none;border:2px solid var(--warn)">
     <div><b>Did the labels come out of the label printer?</b> <span class="m" id="afterinfo"></span></div>
@@ -110,11 +124,73 @@
     <div class="m"><b>Phone / tablet</b> (bookmarklets are awkward there): on Shelf's sheet page, copy the address from the address bar and paste it in "Shelf sheet URL" above. Or make a bookmark by hand and replace its address with:</div>
     <code class="blk" id="bmtext"></code>
     <div class="row"><button class="sec sm" id="copybm" type="button">Copy bookmark address</button></div>
+    <div class="m"><b>One bookmark per labeller.</b> The bookmark opens <i>this</i> server's page, so it prints on <b class="sitename"></b>'s labeller. At the other site, open Shelf labels on that site's server (e.g. <code>https://oiseau/shelflabels.html</code>) and drag its button too; name them e.g. "Label @hibou", "Label @oiseau".</div>
+  </div>
+  </div>
+
+  <div id="pg-admin" role="tabpanel" hidden>
+    <div class="card">
+      <h3>How it works</h3>
+      <div class="m">Shelf runs only on hibou. Each site that has a Supvan labeller runs its own small label service, which reads Shelf on hibou over Tailscale and prints on the labeller next to it. The browser only talks to its own site's server, and never to the printer.</div>
+      <div class="flow">laptop (site LAN) ── https://&lt;site&gt;/shelflabels.html
+   │
+&lt;site&gt; nginx ─┬─ /cdcheck-api/labels/shelf ─► labelsd.py :8096 ─► supvan-printer-app :8631 ─► labeller (USB/BT)
+              │                                  └─ reads Shelf  https://hibou:18443  (Tailscale)
+              └─ every other /cdcheck-api/ call, /lms ─► hibou (records are written only on hibou)</div>
+      <div class="m">On hibou itself the full cdcheck-api does all of this, with the labeller on USB. On oiseau: <code>labelsd.py</code> + its nginx snippet, the labeller on Bluetooth. The LV print queue (Tag, Cataloguer) prints only on hibou. At another site, print LV codes here with <b>Codes</b>.</div>
+    </div>
+
+    <div class="card">
+      <h3>1. The print service on the site server</h3>
+      <ol class="m">
+        <li>Build <code>supvan-printer-app</code> (github.com/heeen/supvan-cups) as on hibou: see <code>/home/supvan/README.md</code>. Packages: <code>cargo rustc pkg-config libdbus-1-dev python3-pil fonts-dejavu-core</code>, plus <code>bluez</code> for Bluetooth (the app pairs the printer by itself).</li>
+        <li>Keep it on <code>127.0.0.1:8631</code> (no authentication). Check: <code>curl -s http://127.0.0.1:8631/</code> lists <code>ipp://…/ipp/print/supvan_t50m_pro_…</code>.</li>
+        <li>Use a <b>copied</b> unit file in <code>/etc/systemd/system</code>, not a symlink into <code>/home</code>: when <code>/home</code> is a separate volume (hibou), a linked unit is not found at boot.</li>
+        <li>Load 40 × 30 mm tape (the label layout is made for it).</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h3>2. The label service and nginx (run from hibou)</h3>
+      <div class="m">Full steps and checks: <code>/home/squeezebox/cdcheck-api/site/README-site.md</code>. In short (<code>S</code> = the site server):</div>
+      <pre>S=oiseau; D=/home/cdcheck-labels
+ssh $S "sudo mkdir -p $D &amp;&amp; sudo chown $USER: $D"
+cd /home/squeezebox/cdcheck-api
+rsync -a labelsd.py server.py shelflabels.py shelfbridge.py shelfpush.py supvan.py secrets_env.py site $S:$D/
+grep -E '^(SHELF_URL|SHELF_USER|SHELF_PASSWORD)=' secrets.env | ssh $S "umask 077; cat &gt; $D/secrets.env"
+ssh $S "cd $D &amp;&amp; python3 -I labelsd.py --check"     # Shelf reachable + printer found
+ssh $S "sudo install -m 644 $D/site/cdcheck-labels.service /etc/systemd/system/ &amp;&amp; sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now cdcheck-labels"
+ssh $S "sudo ln -sf $D/site/nginx-media-tools.conf /etc/nginx/snippets/media-tools-site.conf"
+# once, in the port-80 server block that serves /home/www:  include /etc/nginx/snippets/media-tools-site.conf;
+ssh $S "sudo nginx -t &amp;&amp; sudo systemctl reload nginx"</pre>
+      <div class="m">To update after a change in cdcheck-api: run the <code>rsync</code> again, then <code>sudo systemctl restart cdcheck-labels</code>. The site server must reach hibou on Tailscale (hibou is <code>100.76.224.45</code>). The nginx snippet uses that address directly, so it works even before DNS is up.</div>
+    </div>
+
+    <div class="card">
+      <h3>3. The laptop at that site</h3>
+      <ol class="m">
+        <li>Open <code>https://&lt;site&gt;/shelflabels.html</code> on the site's LAN (no Tailscale needed for printing). To get rid of certificate warnings, install that site's CA: <a href="http://hibou/caddy-root-ca.crt">hibou</a> ("Hibou Local CA - Root"), <a href="http://oiseau/oiseau-caddy-root-ca.crt">oiseau</a> ("Caddy Local Authority - 2026 ECC Root").</li>
+        <li><b>Item number</b>, <b>Code range</b> and <b>Codes</b> work without Shelf open in the browser.</li>
+        <li>The <b>bookmark</b> runs on Shelf's own sheet pages (<code>https://hibou:18443</code>), so the laptop needs Tailscale for Shelf, plus hibou's CA. Drag the button from the <i>site's</i> page, so the sheet is printed at that site.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h3>When it does not print</h3>
+      <ul class="m">
+        <li>"label printing is not available" / "not listed by supvan-printer-app": the print service is not running or does not see the printer: <code>systemctl status supvan-printer-app</code>, <code>journalctl -u supvan-printer-app</code>. On Bluetooth, the app holds the connection, so <code>supvan-cli</code> reports "busy" while the service runs.</li>
+        <li>Shelf errors at a site: <code>python3 -I labelsd.py --check</code> in <code>/home/cdcheck-labels</code>. Check Tailscale (<code>tailscale ping hibou</code>).</li>
+        <li>Print sits too high or cut off: press the printer's feed button once so it finds the label gap again, then reprint.</li>
+        <li>Paper-out or offline status can be up to 10 minutes late (the app's status poll interval).</li>
+      </ul>
+    </div>
   </div>
 </main>
 <script>
 const API = '/cdcheck-api/', MAX_PRINT = 60;
-const BOOKMARKLET = "javascript:location.href='https://hibou/shelflabels.html?sheet='+encodeURIComponent(location.href)";
+// The bookmark opens this page on the server it was dragged from, so each site's bookmark prints on that site's labeller.
+const PAGE_URL = location.origin + location.pathname;
+const BOOKMARKLET = "javascript:location.href='" + PAGE_URL + "?sheet='+encodeURIComponent(location.href)";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 const status = (t, cls) => { $('status').textContent = t; $('status').className = cls || ''; };
@@ -230,6 +306,17 @@ $('no').onclick = () => {
   PENDING = null; savePending(); draw(); drawPending();
   status(c.size ? 'Those labels are ticked again: untick the ones that did come out, then Print on labeller.' : '');
 };
+
+// ---------- page tabs (Print / Admin), #admin opens the Admin tab ----------
+document.querySelectorAll('.sitename').forEach(e => { e.textContent = location.hostname; });
+function setPage(pg) {
+  document.querySelectorAll('#ptabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.page === pg));
+  $('pg-print').hidden = pg !== 'print'; $('pg-admin').hidden = pg !== 'admin';
+}
+document.querySelectorAll('#ptabs button').forEach(b => b.addEventListener('click', () => {
+  setPage(b.dataset.page); history.replaceState(null, '', b.dataset.page === 'admin' ? '#admin' : location.pathname + location.search);
+}));
+if (location.hash === '#admin') setPage('admin');
 
 // ---------- bookmarklet ----------
 $('bm').setAttribute('href', BOOKMARKLET);

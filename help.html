@@ -307,6 +307,14 @@
       <li>Untick what you do not want, then <span class="ui">Print on labeller</span>. Confirm with <span class="ui">Yes, all good</span> or <span class="ui">No, print some again</span>.</li>
       <li>From a Shelf label sheet on a computer: drag the <span class="ui">Print on labeller</span> bookmark (on that page) to the bookmarks bar once, then click it on any Shelf sheet page. On a phone, paste the sheet's address in <span class="ui">Shelf sheet URL</span>, or use <span class="ui">Copy bookmark address</span>.</li>
     </ol>
+    <div class="card note"><b>At the other site (oiseau)</b>
+      Each site prints on its own labeller: Shelf labels opened from <code>https://hibou/</code> prints at hibou, and from <code>https://oiseau/shelflabels.html</code> it prints on oiseau's labeller (Bluetooth). Shelf itself stays on hibou.
+      <ul>
+        <li>Make one bookmark per site: drag the button from <i>that site's</i> Shelf labels page, and name them e.g. "Label @hibou" and "Label @oiseau".</li>
+        <li>The bookmark is clicked on a Shelf sheet page (<code>https://hibou:18443</code>), so the laptop needs Tailscale to open Shelf. Without Tailscale, use <span class="ui">Item number</span>, <span class="ui">Code range</span> or <span class="ui">Codes</span> on the site's page.</li>
+        <li>The LV print queue in Tag and the Cataloguer prints only at hibou. At oiseau, print an LV code with Shelf labels → <span class="ui">Codes</span>.</li>
+        <li>Setting up a labeller at another server: the <a href="shelflabels.html#admin" target="_top">Admin tab</a> of Shelf labels.</li>
+      </ul></div>
     <div class="card note"><b>Reprinting</b>
       A CD's LV label: <span class="ui">Print again</span> in Tag → CD. Any LV or CV- code: Shelf labels → <span class="ui">Codes</span>. Every sheet is also saved as a PDF in <code>/home/squeezebox/cdcheck-api/sheets/</code> (<span class="ui">open PDF again</span>).</div>
     <div class="card bad"><b>If something goes wrong</b>
