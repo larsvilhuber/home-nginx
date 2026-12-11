@@ -425,6 +425,21 @@ in your browser or OS. (<code>caddy-root-ca.crt</code> on both servers is hibou'
   }
   nav.hidden = false;
 
+  // Opened through Tailscale's full name (host.<tailnet>.ts.net)? Then point the short-name
+  // links (https://oiseau/...) at the same tailnet, so they resolve off the home LAN and get
+  // the trusted Tailscale certificate. On the LAN (short names, IP) the links stay as written.
+  var m = location.hostname.match(/^[^.]+\.(.+\.ts\.net)$/i);
+  if (m) {
+    var links = document.querySelectorAll("a[href]");
+    for (var j = 0; j < links.length; j++) {
+      var u = new URL(links[j].href);
+      if (HOSTS.indexOf(u.hostname.toLowerCase()) >= 0) {
+        u.hostname = u.hostname + "." + m[1];
+        links[j].href = u.href;
+      }
+    }
+  }
+
   var fromHash = known(location.hash.slice(1));
   var fromName = known(location.hostname.split(".")[0]);
 
