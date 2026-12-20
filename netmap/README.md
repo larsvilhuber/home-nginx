@@ -55,16 +55,17 @@
   2. eero nodes whose clients mostly appear on the port, with their clients;
   3. UniFi switches named in the inventory;
   4. everything else.
-- **Inventory boxes:** if the site's inventory has a box for the port (e.g. the TRENDnet on hibou's g6), the port's nodes go inside it.
+- **Inventory boxes:** if the site's inventory has a box for the port (for an unmanaged switch; hibou's g6 had one for its TRENDnet until 2026-12-19), the port's nodes go inside it.
 - **Uplink:** the Dell port where the router's MAC appears is its uplink. If the UniFi API puts the Dell's MAC on a UniFi switch port, everything on that Dell port is drawn on the UniFi side:
   - The UniFi switches form a tree from each device's `uplink` (`uplink_mac`, `uplink_remote_port`): oiseau has a chain of three between the router and the Dell. The top of the tree sits under the router.
   - Each device the Dell sees on its uplink port goes to the switch and port the API reports: `sw_mac`/`sw_port` for wired clients, the device's own uplink for UniFi APs. Anything without a known port goes on the switch the Dell hangs off. Wired clients the API puts on these switches are added even if the Dell hasn't seen them (its MAC table empties when an upstream switch restarts).
   - Failing the API, the inventory's `uplink`/`port` entries are used.
 - **More Dells behind the backbone** (`extra_dells` in `SITES`; oiseau's 2808 on the 2816's g9): each is read the same way (same password), gets its own tab, and is drawn on the backbone port where its MACs (`macs`) are seen, with its own ports' devices nested under it. Its traffic counters are kept in `~/.cache/netmap/dell-<host>-counters.json`.
-- **The Dell's own port MACs** (base MAC + port number, e.g. `…:dc:08` for g6, which sends spanning-tree BPDUs) are not drawn as devices.
-- **UniFi switches behind the Dell** (hibou's planned roof Flex): a switch the Dell sees on another port stays behind that port. Its wired clients and APs are nested under it at their ports, and it gets its own tab.
+- **The Dell's own port MACs** (base MAC + port number, e.g. `…:dc:08` for g6, which sends spanning-tree BPDUs) are not drawn as devices. The same goes for a UniFi switch's port MACs (base MAC + port number).
+- **UniFi switches behind the Dell** (hibou's roof USW-Lite-8-PoE on g6): a switch the Dell sees on another port stays behind that port. Its wired clients and APs are nested under it at their ports, and it gets its own tab.
 - **Tabs:** the Dell, then one per UniFi switch (router side first, then those behind the Dell), then the notes and these implementation notes.
 - **IP addresses:** IPs reported by eero or UniFi are ignored when ARP shows another MAC on that address, or when several clients claim it, because HA keeps stale IPs.
+- **UniFi devices' own addresses** come from the UniFi API, not ARP, which can still hold the old address after a change.
 - **Names:** only from DNS, which pfSense feeds from DHCP (the owner's rule). Never fall back to eero or UniFi names.
 - **Not placed:** clients known to eero or UniFi whose node was never seen on the Dell are listed separately.
 

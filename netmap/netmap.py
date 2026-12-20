@@ -320,8 +320,11 @@ class Net:
         self.ports, self.eero, self.unifi, self.oui = ports, eero, unifi, oui
         # UniFi switches (from the API): mac -> {name, model, uplink_port, ports: {idx: {...}}}
         self.usw, self.sw_port, self.dev_up = {}, {}, {}
+        dev_ip = {}                              # UniFi devices: the API knows their current address
         for d in (api or {}).get("devices", []):
             up = d.get("uplink") or {}
+            if d.get("ip") and d.get("state") == 1:
+                dev_ip[d["mac"].lower()] = d["ip"]
             if up.get("uplink_mac"):             # UniFi switch/AP -> (switch it hangs off, port there)
                 self.dev_up[d["mac"].lower()] = (up["uplink_mac"].lower(), up.get("uplink_remote_port"))
             if d.get("type") == "usw":
@@ -334,9 +337,10 @@ class Net:
         for c in (api or {}).get("clients", []):           # wired client -> (switch mac, port)
             if c.get("is_wired") and c.get("sw_mac") and c.get("sw_port"):
                 self.sw_port[c["mac"].lower()] = (c["sw_mac"].lower(), c["sw_port"])
+        self.drop_switch_port_macs({d["mac"].lower() for d in (api or {}).get("devices", [])})
         self.inv_ports = inventory.get("ports", {})
         self.inv_dev = inventory.get("devices", {})
-        self.ip = dict(mac2ip)
+        self.ip = {**mac2ip, **dev_ip}           # after an address change, ARP can still hold the old one
         arp_owner = {ip: mac for mac, ip in mac2ip.items()}
         claimed = {}
         for src in (eero, unifi):
@@ -351,6 +355,17 @@ class Net:
         self.port_of = {m: p for p, i in ports.items() for m in i["macs"]}
         self.names = {}
         self.extra = []     # [{cfg, net, rate, dt}] for SITE["extra_dells"] that could be read
+
+    def drop_switch_port_macs(self, devices):
+        """A UniFi switch also sends from its base MAC + n (its ports): not separate devices."""
+        own = set()
+        for sw, info in self.usw.items():
+            base = int(sw.replace(":", ""), 16)
+            for n in range(1, len(info["ports"]) + 1):
+                own.add(":".join(re.findall("..", f"{base + n:012x}")))
+        own -= devices
+        for i in self.ports.values():
+            i["macs"] = [m for m in i["macs"] if m not in own]
 
     def resolve_names(self):
         self.names = rdns({ip for ip in self.ip.values() if ip})
@@ -571,7 +586,8 @@ def build(net, gw_ip):
                 continue
             by_port[p] = port_nodes(net, p, placed, skip={gw_mac} if gw_mac else ())
             for n in by_port[p]:
-                n.edge = f"g{p}"
+                up = port_on_uplink(net, n.mac) if n.kind == "switch" else ""
+                n.edge = f"g{p} → {up}" if up else f"g{p}"
             dell.children.extend(by_port[p])
     router = dev_node(net, gw_mac, "router", sub="firewall") if gw_mac else Node("router", "router")
     if upstream:
@@ -708,9 +724,13 @@ def flex_tab(net, root, flex):
             f'<a href="https://{SITE["name"]}:11443/">open in UniFi (UOS server)</a></p>')
     gw = root.children[0] if root.children and root.children[0].kind == "router" else None
     parent = next((n for n in walk(root) if node in n.children), None)
+    if parent and parent.kind == "inv":        # an inventory box around the port is not a device
+        box = parent
+        parent = next((n for n in walk(root) if box in n.children), None)
     if parent and parent.kind == "switch":     # uplink to another UniFi switch, not the router
         gw = Node("switch", parent.label, "", mac=parent.mac, ip=parent.ip)
-        gw_sub = f"uplink to {parent.label}; see its tab"
+        far = node.edge.split(" → ")[0] if " → " in node.edge else ""     # port on the parent
+        gw_sub = "uplink" + (f" to its {far}" if far else "") + "; see its tab"
     else:
         gw_sub = f"{SITE['firewall']} firewall · uplink to the Internet"
     info = net.usw.get(flex)
