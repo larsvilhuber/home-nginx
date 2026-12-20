@@ -50,7 +50,7 @@
 
 - **Move the Reolink devices to IoT (VLAN 10)**, all together so the hub sees every camera on one network:
   - reolink-camera: change its wifi network to IoT-wifi in the Reolink app.
-  - reolink-hub: being replaced by a Reolink **Hub 2** (December 2026), MAC `ec:71:db:d3:e3:00`, on Dell g7 behind eero-salon, at `192.168.1.102` from the DHCP pool on 2026-12-19. The `reolink-hub` name and `.253` reservation on pfSense still belong to the old hub (`ec:71:db:1b:2e:17`). It can't use VLAN 10 behind an eero. It needs a cable to a UniFi switch port (Native VLAN IoT) or a Dell port (VLAN 10 untagged, PVID 10).
+  - reolink-hub: being replaced by a Reolink **Hub 2** (December 2026), MAC `ec:71:db:d3:e3:00`, on Dell g7 behind eero-salon. It can't use VLAN 10 behind an eero. It needs a cable to a UniFi switch port (Native VLAN IoT) or a Dell port (VLAN 10 untagged, PVID 10).
   - reolink-exterieur (was on Dell g2, which has no link since December 2026): its Dell port needs VLAN 10 untagged with PVID 10, or set the VLAN on a UniFi port if it moves there.
   - reolink-entree (roof switch port 2): set that port's Native VLAN to IoT in UniFi.
   - Then: re-add the cameras in the hub over the LAN (its own wifi is no longer needed for them), add DHCP reservations for `192.168.10.x` on pfSense, and update Home Assistant's Reolink integration and go2rtc with the new addresses.
