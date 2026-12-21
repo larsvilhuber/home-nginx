@@ -39,6 +39,7 @@
 ## eero
 
 - Two nodes: eero-salon (`.242`, "Living room", Dell g7) and eero-sous-sol (`.243`, "Basement", Dell g3), wifi network `belanger-base`.
+- **Behind eero-salon:** an unmanaged switch on its second ethernet port, with insteon and reolink-hub. In past use that switch didn't reach 1 Gb/s.
 - **No local API:** clients and which node each one is on come from the eero integration in Home Assistant, logged in with a separate eero admin account.
 
 ## Other

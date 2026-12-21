@@ -1,6 +1,11 @@
 {
   "_comment": "Hand-maintained inventory for the network map: what the automatic sources cannot know. 'ports' = what is physically on a Dell 2816 port (g1..g16); 'devices' = model and notes for a device, keyed by MAC (lower case); 'uplink' = MAC of the switch it is plugged into (and 'port' on that switch), where no automatic source says so. Names are NOT set here: they come only from DHCP (pfSense) via DNS.",
   "ports": {},
+  "unmanaged": [
+    {"name": "Unmanaged switch (salon)", "detail": "wired to eero-salon", "behind": "b4:b9:e6:56:ec:0d",
+     "devices": ["00:0e:f3:71:91:be", "ec:71:db:d3:e3:00"],
+     "note": "Nothing reports this switch: placed by hand. In past use it did not reach 1 Gb/s."}
+  ],
   "devices": {
     "f4:92:bf:29:24:30": {"model": "UniFi UAP-AC-Mesh", "detail": "Wi-Fi 5, 2x2: 867 Mb/s at 5 GHz, 300 Mb/s at 2.4 GHz. \"Unifi-bateau\" in UniFi."},
     "f4:e2:c6:13:c0:0c": {"model": "UniFi UAP-AC-Mesh", "detail": "Wi-Fi 5, 2x2: 867 Mb/s at 5 GHz, 300 Mb/s at 2.4 GHz. \"Unifi-Maison\" in UniFi."},

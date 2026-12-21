@@ -15,7 +15,7 @@
 - **Cron** (user `vilhuber`, daily, on each server): `15 5 * * * /home/www/netmap/netmap.py >/dev/null 2>> $HOME/.cache/netmap/netmap.err`
 - **By hand:** `/home/www/netmap/netmap.py`. Add `--no-sweep` to skip the LAN ping sweep, `--out FILE` to write elsewhere, or `--site NAME` to override the site.
 - A run takes about 20 s with the sweep. Errors go to stderr. Optional sources that fail are skipped, and the page still builds.
-- **State:** `~/.cache/netmap/dell-2816-counters.json` holds the previous Dell RX counters. The traffic column is the difference between two runs.
+- **State:** `~/.cache/netmap/dell-2816-counters.json` holds the previous Dell receive counters (bytes, packets and size classes, per port). The traffic column is the difference between two runs.
 
 ## Credentials (`~/.config/netmap/`, mode 600, never in git)
 
@@ -31,7 +31,7 @@
   - **Login:** POST `/config/log_off_page.htm` with `userName$query` and `password$query`; this sets a session cookie.
   - **MAC table:** `/config/address_dynamic.htm?Filter:…`, read from the `dot1qTpFdbAddress$repeat?N` and `dot1qTpFdbPort$repeat?N` inputs.
   - **Port status:** `/config/port_config.htm?[PortConfigTable]Query:ifIndex=N` (fields `ifOperStatus`, `ifSpeed`, `swIfDuplexOperMode`, `ifAlias`).
-  - **Counters:** `/config/rmon_stats.htm?[rmonStats]Query:etherStatsIndex=N`; the "Received Bytes (Octets)" cell.
+  - **Counters:** `/config/rmon_stats.htm?[rmonStats]Query:etherStatsIndex=N`; "Received Bytes (Octets)", "Received Packets" and the packets per frame-size class. The byte counter is 32-bit and wraps every 4.3 GB, so the size classes are used to work out how often it wrapped between two runs; a drop in any packet counter means they all restarted.
   - **Logout:** `/config/log_out.htm`. Query strings contain `[ ]`, so with curl use `-g`.
 - **Home Assistant** (`http://127.0.0.1:8123/api/states`, Bearer token):
   - **eero integration** (schmittx/home-assistant-eero, a separate eero admin account): device trackers with `network_name`, `connected_to` (the node: "Basement" or "Living room") and `connection_type`.
@@ -74,6 +74,7 @@
 - `inventory.<site>.json`:
   - `ports.<n>` — a box drawn around Dell port n (`device`, `detail`, `note`);
   - `devices.<mac>` — `model`, `detail`, and `uplink` (MAC of the switch it plugs into), plus optional `port`.
+  - `unmanaged` — switches nothing can report: `name`, `detail`, `note`, `devices` (MACs plugged into it) and optional `behind` (MAC of the device it's cabled to, e.g. an eero; without it, the box sits directly on the Dell port). Only listed devices actually seen on that Dell port are put in the box.
   - Names don't go here.
 - `notes.<site>.md` — the network notes. A small Markdown subset: `##` headings, `-` bullets with indented `-` sub-bullets, double-asterisk bold, backtick code, and links written as [text](url) or <url>.
 
@@ -94,5 +95,5 @@
 
 ## Known gaps
 
-- The eeros' own ethernet ports are opaque (insteon on g7 shows as "wired" without detail).
+- The eeros' own ethernet ports are opaque. The eero integration can list wired clients and their node, but only those picked under its "wired clients" option (none on hibou), and never a switch in between. Hence `unmanaged` in the inventory.
 - The Dell's MAC table only lists VLAN 1 MAC addresses. IoT-VLAN devices are placed through the UniFi data.

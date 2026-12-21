@@ -135,6 +135,24 @@ def field(page, name):
     return m.group(1) if m else None
 
 
+# RMON size classes on the statistics page -> typical frame size, to estimate bytes from packets
+FRAME_BINS = (("Frames of 64 Bytes", 64), ("Frames of 65 to 127 Bytes", 90), ("Frames of 128 to 255 Bytes", 190),
+              ("Frames of 256 to 511 Bytes", 380), ("Frames of 512 to 1023 Bytes", 760),
+              ("Frames of 1024 to MAX Bytes", 1500))
+
+
+def counter(page, label):
+    m = re.search(re.escape(label) + r"</td>\s*<td[^>]*>\s*(\d+)", page)
+    return int(m.group(1)) if m else None
+
+
+def read_counters(page):
+    """{'rx': bytes, 'pkts': packets, 'bins': [packets per size class]} or None."""
+    rx, pkts = counter(page, "Received Bytes (Octets)"), counter(page, "Received Packets")
+    bins = [counter(page, label) for label, _ in FRAME_BINS]
+    return None if rx is None or pkts is None or None in bins else {"rx": rx, "pkts": pkts, "bins": bins}
+
+
 def read_switch(sw, nports=None):
     page = sw.get("/config/address_dynamic.htm?Filter:((dot1qTpFdbStatus!=1)&&(dot1qTpFdbStatus!=5))"
                   "&&((ifOperStatus!=6)||(dot1qTpFdbPort>24))")
@@ -148,17 +166,29 @@ def read_switch(sw, nports=None):
     for p in range(1, (nports or NPORTS) + 1):
         pc = sw.get(f"/config/port_config.htm?[PortConfigTable]Query:ifIndex={p}")
         rs = sw.get(f"/config/rmon_stats.htm?[rmonStats]Query:etherStatsIndex={p}")
-        rx = re.search(r'Received Bytes \(Octets\)</td>\s*<td[^>]*>\s*(\d+)', rs)
         speed = field(pc, "ifSpeed")
         ports[p] = {
             "up": field(pc, "ifOperStatus") == "1",
             "speed": int(speed) // 1_000_000 if speed and speed.isdigit() else None,
             "duplex": DUPLEX.get(field(pc, "swIfDuplexOperMode") or ""),
             "alias": field(pc, "ifAlias") or "",
-            "rx": int(rx.group(1)) if rx else None,
+            "counters": read_counters(rs),
             "macs": sorted(set(macs.get(p, []))),
         }
     return ports
+
+
+def bytes_between(old, new):
+    """Bytes received between two readings. All counters are 32-bit: the byte counter wraps every
+    4.3 GB, possibly several times between runs, and all restart from 0 when the switch reboots
+    or the counters are reset. The packets per size class tell how often the byte counter wrapped."""
+    pairs = list(zip([old["pkts"], *old["bins"]], [new["pkts"], *new["bins"]]))
+    if any(b < a < 2 ** 31 for a, b in pairs):       # a packet counter fell: restarted, not wrapped
+        old = {"rx": 0, "pkts": 0, "bins": [0] * len(FRAME_BINS)}
+    seen = (new["rx"] - old["rx"]) % 2 ** 32
+    estimate = sum(((b - a) % 2 ** 32) * size
+                   for a, b, (_, size) in zip(old["bins"], new["bins"], FRAME_BINS))
+    return seen + max(0, round((estimate - seen) / 2 ** 32)) * 2 ** 32
 
 
 def rates(ports, statefile=None):
@@ -172,16 +202,13 @@ def rates(ports, statefile=None):
     out = {}
     dt = now - prev.get("t", now)
     for p, info in ports.items():
-        old, new = prev.get(str(p)), info["rx"]
-        if new is None or old is None or dt < 30:
+        old, new = prev.get(str(p)), info["counters"]
+        if not new or not isinstance(old, dict) or dt < 30:      # (older state files held plain numbers)
             continue
-        diff = new - old
-        if diff < 0:            # 32-bit counter wrapped (or switch rebooted)
-            diff += 2 ** 32 if old > 2 ** 31 else new
-        out[p] = diff / dt
+        out[p] = bytes_between(old, new) / dt
     os.makedirs(os.path.dirname(statefile), exist_ok=True)
     with open(statefile, "w") as f:
-        json.dump({"t": now, **{str(p): i["rx"] for p, i in ports.items()}}, f)
+        json.dump({"t": now, **{str(p): i["counters"] for p, i in ports.items()}}, f)
     return out, dt
 
 
@@ -340,6 +367,7 @@ class Net:
         self.drop_switch_port_macs({d["mac"].lower() for d in (api or {}).get("devices", [])})
         self.inv_ports = inventory.get("ports", {})
         self.inv_dev = inventory.get("devices", {})
+        self.unmanaged = inventory.get("unmanaged", [])
         self.ip = {**mac2ip, **dev_ip}           # after an address change, ARP can still hold the old one
         arp_owner = {ip: mac for mac, ip in mac2ip.items()}
         claimed = {}
@@ -477,6 +505,18 @@ def port_nodes(net, p, placed, skip=()):
                 sw_nodes[sw].children.append(n)
         for n in sw_nodes.values():
             n.children.sort(key=lambda c: (int(c.edge[1:]) if c.edge[1:].isdigit() else 99, c.label))
+
+    # Unmanaged switches (inventory only: nothing reports them). Gather the listed devices seen on
+    # this port in a box, under the device it is cabled to ("behind"), else directly on the port.
+    for u in net.unmanaged:
+        members = [n for n in out if n.mac in u.get("devices", [])]
+        if not members:
+            continue
+        box = Node("inv", u.get("name", "Unmanaged switch"), u.get("detail", ""), detail=u.get("note", ""),
+                   children=members)
+        out = [n for n in out if n not in members]
+        parent = next((n for n in out if n.mac and n.mac == u.get("behind")), None)
+        (parent.children if parent else out).append(box)
 
     inv = net.inv_ports.get(str(p))
     if inv:
@@ -667,8 +707,10 @@ def nodes_html(nodes):
             continue
         flush()
         kids = nodes_html(n.children)
-        if len(n.children) >= FOLD_MIN:
-            kids = f"<details><summary>{len(n.children)} devices</summary>{kids}</details>"
+        if len(n.children) >= FOLD_MIN:       # fold the end devices, keep switches and boxes visible
+            plain = [c for c in n.children if not c.children]
+            kids = (f"<details><summary>{len(plain)} devices</summary>{nodes_html(plain)}</details>"
+                    + nodes_html([c for c in n.children if c.children]))
         sub = " · ".join(esc(x) for x in (n.sub, n.ip) if x)
         detail = f'<div class="dim">{esc(n.detail)}</div>' if n.detail else ""
         out.append(f'<div class="node {n.kind}"><div class="nh"><strong>{esc(n.label)}</strong> '
